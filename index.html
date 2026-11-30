@@ -4124,7 +4124,7 @@ VIEWS.reports = (root, r) => {
     <button class="btn ghost sm" data-act="repReset" data-r="${R.id}">Reset</button><span class="spacer" style="flex:1"></span><span class="small muted">${rows.length} rows · generated ${fmtDT(nowISO())}</span>
   </div>
   ${R.summary && rows.length ? `<div class="card" style="padding:12px 16px;margin-bottom:14px">${R.summary(rows)}</div>` : ''}
-  <section class="card">${R.group && rows.length ? groupedReportTable(R, cols, tcols, sorted, totals, s) : tableHTML({ caption: R.name, view: 'rv_' + R.id, sort: s.sort, dir: s.dir, cols: tcols, rows: sorted.slice((s.page - 1) * s.size, s.page * s.size), empty: 'No records for these filters', foot: totals && rows.length ? totals.map((v, i) => `<td class="${tcols[i].r ? 'r' : ''}">${i === 0 ? 'Total' : v === '' ? '' : repFmt(cols[i], v)}</td>`).join('') : '' })}${rows.length && !R.group ? pagerHTML('rv_' + R.id, rows.length, s.page, s.size) : ''}</section>`;
+  <section class="card">${R.group && rows.length ? groupedReportTable(R, cols, tcols, sorted, totals, s) : tableHTML({ caption: R.name, view: 'rv_' + R.id, sort: s.sort, dir: s.dir, cols: tcols, rows: APP.printAll ? sorted : sorted.slice((s.page - 1) * s.size, s.page * s.size), empty: 'No records for these filters', foot: totals && rows.length ? totals.map((v, i) => `<td class="${tcols[i].r ? 'r' : ''}">${i === 0 ? 'Total' : v === '' ? '' : repFmt(cols[i], v)}</td>`).join('') : '' })}${rows.length && !R.group && !APP.printAll ? pagerHTML('rv_' + R.id, rows.length, s.page, s.size) : ''}</section>`;
 };
 /* Grouped report: one collapsible row per group (sub-totals), rows underneath — used by Manpower utilisation (by category) */
 function groupedReportTable(R, cols, tcols, rows, totals, s) {
@@ -4135,8 +4135,9 @@ function groupedReportTable(R, cols, tcols, rows, totals, s) {
   const PCT = { plannedGPPct: ['plannedGP', 'plannedPO'], actualGPPct: ['actualGP', 'actualPO'], gpPct: ['actualGP', 'actualPO'], plannedUtil: ['planned', 'capacity'], actualUtil: ['actual', 'capacity'], utilPct: ['totHours', 'planHours'] };
   const subtotal = list => visCols.map(c => { if (['money', 'num', 'int'].includes(c.t) && !/Pct|pct|Util/.test(c.k) && c.k !== 'completionPct') return r2(sum(list, r => num(r[c.k]))); if (c.t === 'pct' && PCT[c.k]) { const a = sum(list, r => num(r[PCT[c.k][0]])), b = sum(list, r => num(r[PCT[c.k][1]])); return b > 0 ? a / b * 100 : null; } return ''; });
   const open = VS['rg_' + R.id] ||= {}; const allOpen = names.every(n => open[n]);
+  const isOpenFn = n => APP.printAll || !!open[n];
   const head = `<tr>${vis.map((c, i) => { const srt = s.sort === c.k; const lab = `<button data-act="sort" data-view="rv_${R.id}" data-key="${c.k}">${esc(c.label)}${srt ? ic(s.dir === 'asc' ? 'sort-asc' : 'sort-desc', 'sm') : ''}</button>`; return `<th class="${c.r ? 'r' : ''}" scope="col">${i === 0 ? `${esc(R.group.label || cols.find(x => x.k === gk)?.label || 'Group')} / ${lab}` : lab}</th>`; }).join('')}</tr>`;
-  const body = names.map(n => { const list = G[n]; const st = subtotal(list); const isOpen = !!open[n];
+  const body = names.map(n => { const list = G[n]; const st = subtotal(list); const isOpen = isOpenFn(n);
     return `<tr class="click tt-row tt-cat" data-act="repGroup" data-r="${R.id}" data-g="${esc(n)}" aria-expanded="${isOpen}" tabindex="0"><td><span style="display:inline-flex;align-items:center;gap:6px"><span class="chev-wrap" style="display:inline-flex;transition:transform var(--t);${isOpen ? 'transform:rotate(90deg)' : ''}">${ic('chevron-right', 'sm')}</span><span><b>${esc(n)}</b><div class="small faint">${list.length} ${R.group.unit ? (list.length === 1 ? R.group.unit[0] : R.group.unit[1]) : (list.length === 1 ? 'row' : 'rows')}</div></span></span></td>${st.slice(1).map((v, i) => `<td class="${vis[i + 1].r ? 'r' : ''}"><b>${v === '' || v == null ? (v == null && visCols[i + 1].t === 'pct' ? 'N/A' : '') : repFmt(visCols[i + 1], v)}</b></td>`).join('')}</tr>`
       + (isOpen ? list.map(r => `<tr class="tt-sub">${vis.map((c, i) => `<td class="${c.r ? 'r' : ''}" ${i === 0 ? 'style="padding-left:34px"' : ''}>${c.fmt(r)}</td>`).join('')}</tr>`).join('') : ''); }).join('');
   const foot = totals ? `<tfoot><tr style="font-weight:700">${visCols.map((c, i) => { const ti = cols.findIndex(x => x.k === c.k); const v = totals[ti]; return `<td class="${vis[i].r ? 'r' : ''}">${i === 0 ? 'Total · all ' + names.length + ' ' + (names.length === 1 ? 'group' : 'groups') : v === '' || v == null ? (v == null && c.t === 'pct' ? 'N/A' : '') : repFmt(c, v)}</td>`; }).join('')}</tr></tfoot>` : '';
@@ -4174,7 +4175,12 @@ function smartPrint(rootSel = '#view') {
   window.addEventListener('afterprint', done); setTimeout(() => { window.print(); setTimeout(done, 2000); }, 30);
   return { orient, scale, need };
 }
-ACT.print = () => smartPrint();
+ACT.print = () => {
+  // print the whole table: every row regardless of the page size, every group expanded
+  APP.printAll = true; try { rerender(); } catch (e) { }
+  const info = smartPrint(); const restore = () => { if (!APP.printAll) return; APP.printAll = false; try { rerender(); } catch (e) { } };
+  window.addEventListener('afterprint', restore, { once: true }); setTimeout(restore, 3000); return info;
+};
 /* Print / PDF of the open dialog only (e.g. a cost breakdown from a report) */
 ACT.printModal = el => {
   const ov = el.closest('.overlay'); if (!ov) return; ov.classList.add('print-target'); document.body.classList.add('print-modal');
