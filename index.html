@@ -392,6 +392,7 @@ details.sec>.sec-b{padding:4px 16px 16px;border-top:1px solid var(--rule);paddin
 .tt-job td{background:#fff}
 
 button.linkish{background:none;border:0;padding:0;font:inherit;font-family:var(--f-num);color:var(--accent);cursor:pointer;text-decoration:underline dotted;text-underline-offset:3px}button.linkish:hover{text-decoration-style:solid}
+body.print-measure .dt th{white-space:normal}body.print-measure .dt td,body.print-measure .dt th{padding:6px 8px}
 /* Job Status kanban */
 .kanban{display:flex;gap:12px;overflow-x:auto;padding:2px 2px 10px;align-items:flex-start}
 .kcol{flex:0 0 290px;max-width:290px;background:var(--neutral-bg);border-radius:var(--r);display:flex;flex-direction:column;max-height:calc(100vh - 330px);min-height:140px;border:1px solid transparent;transition:border-color var(--t),background var(--t)}
@@ -421,7 +422,7 @@ button.linkish{background:none;border:0;padding:0;font:inherit;font-family:var(-
   body.print-fin .job-head{border:1px solid #ddd;padding:12px;margin-bottom:12px}
   body.print-fin .fin-strip{display:flex;gap:18px;flex-wrap:wrap}
   body.print-fin .pva .bar{-webkit-print-color-adjust:exact;print-color-adjust:exact}
-  @page{size:A4 portrait;margin:12mm}
+  body.print-scaled .page-head{margin-bottom:8px}body.print-scaled .dt th{white-space:normal}body.print-scaled .dt td,body.print-scaled .dt th{padding:6px 8px}body.print-scaled .card{break-inside:auto}body.print-scaled .dt tr{break-inside:avoid}body.print-scaled .dt th{-webkit-print-color-adjust:exact;print-color-adjust:exact}
 }
 
 /* searchable store-item picker */
@@ -3114,7 +3115,7 @@ function openLineForm(t, job, rec) {
 }
 const readFormSafe = (el, fields) => readForm($('form', el), fields);
 /* print the job header + the whole financial summary (all matrix rows expanded) */
-ACT.printFin = () => { document.body.classList.add('print-fin'); const done = () => { document.body.classList.remove('print-fin'); window.removeEventListener('afterprint', done); }; window.addEventListener('afterprint', done); setTimeout(() => { window.print(); setTimeout(done, 1500); }, 50); };
+ACT.printFin = () => { document.body.classList.add('print-fin'); const done = () => { document.body.classList.remove('print-fin'); window.removeEventListener('afterprint', done); }; window.addEventListener('afterprint', done); setTimeout(() => { smartPrint(); setTimeout(done, 2500); }, 50); };
 ACT.addLine = el => el.dataset.t === 'actualMaterials' ? openPurchaseForm(get('jobs', el.dataset.job)) : openLineForm(el.dataset.t, get('jobs', el.dataset.job));
 /* Add purchase: one vendor / date / PO / invoice ref, many material items — saved as one line per item */
 function openPurchaseForm(job) {
@@ -4137,7 +4138,21 @@ ACT.repReset = el => { const R = REPORTS.find(x => x.id === el.dataset.r); VS['r
 function repExport(id, fn) { const R = REPORTS.find(x => x.id === id); const { rows, cols, totals } = repData(R, VS['rep_' + id]); const s = VS['rv_' + id]; const tc = cols.map(c => ({ k: c.k, val: r => r[c.k] })); const sorted = s.sort ? sortRows(rows, tc, s.sort, s.dir) : rows; const data = sorted.map(r => cols.map(c => repRaw(c, r[c.k]))); if (totals) data.push(totals.map((v, i) => i === 0 ? 'Total' : repRaw(cols[i], v))); fn(R.id + '_' + todayISO(), cols.map(c => c.label + (c.t === 'money' ? ` (${APP.db.settings.currency})` : '')), data); }
 ACT.repCSV = el => repExport(el.dataset.r, exportCSV);
 ACT.repXLS = el => repExport(el.dataset.r, exportXLS);
-ACT.print = () => window.print();
+/* Print: pick portrait or landscape from the widest table on the page and scale it so every column fits one page width */
+const PRINT_PX = { portrait: 703, landscape: 1032 }; // A4 printable width at 96 dpi with 12 mm margins
+function smartPrint() {
+  // narrowest width at which every column still fits (text columns may wrap; numbers never do) + the column count decide the layout
+  const measure = (t, mode) => { const saved = t.getAttribute('style') || ''; t.style.width = mode; t.style.minWidth = '0'; t.style.maxWidth = 'none'; const w = t.offsetWidth; t.setAttribute('style', saved); return w; };
+  document.body.classList.add('print-measure'); const tables = $$('#view table.dt'); const minW = Math.max(360, ...tables.map(t => measure(t, 'min-content'))); document.body.classList.remove('print-measure'); const cols = Math.max(0, ...tables.map(t => t.tHead ? t.tHead.rows[0].cells.length : 0));
+  const orient = (cols <= 8 && minW <= PRINT_PX.portrait / 0.85) ? 'portrait' : 'landscape'; const scale = Math.max(0.45, Math.min(1, (PRINT_PX[orient] - 4) / minW)); const need = minW;
+  const st = document.createElement('style'); st.id = 'printRule';
+  st.textContent = `@page{size:A4 ${orient};margin:12mm}@media print{#view{zoom:${scale.toFixed(3)}}@supports not (zoom:1){#view{zoom:1;transform:scale(${scale.toFixed(3)});transform-origin:0 0;width:${(100 / scale).toFixed(2)}%}}}`;
+  document.head.appendChild(st); document.body.classList.add('print-scaled');
+  const done = () => { st.remove(); document.body.classList.remove('print-scaled'); window.removeEventListener('afterprint', done); };
+  window.addEventListener('afterprint', done); setTimeout(() => { window.print(); setTimeout(done, 2000); }, 30);
+  return { orient, scale, need };
+}
+ACT.print = () => smartPrint();
 
 /* =====================================================================
    Settings — application settings, users, roles & permissions, audit, data, self-tests
