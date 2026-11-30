@@ -426,6 +426,10 @@ body.print-measure .dt th{white-space:normal}body.print-measure .dt td,body.prin
   body.print-fin .job-head{border:1px solid #ddd;padding:12px;margin-bottom:12px}
   body.print-fin .fin-strip{display:flex;gap:18px;flex-wrap:wrap}
   body.print-fin .pva .bar{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  body.print-modal #app,body.print-modal .overlay:not(.print-target),body.print-modal .toasts{display:none!important}
+  html:has(body.print-modal),body.print-modal{background:#fff!important}body.print-modal .overlay.print-target{position:static;background:#fff;padding:0;display:block;min-height:auto}body.print-modal .overlay.print-target .modal{width:100%;max-width:none;box-shadow:none;border:0;max-height:none}
+  body.print-modal .overlay.print-target .modal-b{max-height:none;overflow:visible;padding:0}body.print-modal .overlay.print-target .modal-f,body.print-modal .overlay.print-target .modal-h .icon-btn{display:none!important}
+  body.print-modal .overlay.print-target .modal-h{padding:0 0 10px;border:0}
   body.print-scaled .page-head{margin-bottom:8px}body.print-scaled .dt th{white-space:normal}body.print-scaled .dt td,body.print-scaled .dt th{padding:6px 8px}body.print-scaled .card{break-inside:auto}body.print-scaled .dt tr{break-inside:avoid}body.print-scaled .dt th{-webkit-print-color-adjust:exact;print-color-adjust:exact}
 }
 
@@ -3902,7 +3906,8 @@ function repCols(R) { return R.cols.map(([k, label, t = 'text']) => ({ k, label,
 function repFmt(c, v) { if (v == null || v === '') return c.t === 'pct' ? 'N/A' : '—'; if (c.t === 'money') return fmtN(v); if (c.t === 'num') return fmtN(v, 1); if (c.t === 'int') return fmtN(v, 0); if (c.t === 'pct') return pct(v); if (c.t === 'date') return fmtDate(v); return esc(v); }
 function repRaw(c, v) { if (v == null || v === '') return ''; if (c.t === 'money') return r2(v); if (c.t === 'pct') return Math.round(v * 100) / 100; return v; }
 function repData(R, f) {
-  const rows = R.rows(f); const cols = repCols(R);
+  let rows = R.rows(f); const cols = repCols(R);
+  const q = (f.q || '').trim().toLowerCase(); if (q) { const terms = q.split(/\s+/); rows = rows.filter(r => { const hay = cols.map(c => c.t === 'date' ? fmtDate(r[c.k]) : String(r[c.k] ?? '')).join(' ').toLowerCase(); return terms.every(t => hay.includes(t)); }); }
   const totals = R.total ? cols.map((c, i) => i === 0 ? 'Total' : ['money', 'num', 'int'].includes(c.t) && !/Pct|pct|Util/.test(c.k) && c.k !== 'completionPct' ? r2(sum(rows, r => num(r[c.k]))) : '') : null;
   if (totals) cols.forEach((c, i) => { if (c.t === 'pct') { const gp = { plannedGPPct: ['plannedGP', 'plannedPO'], actualGPPct: ['actualGP', 'actualPO'], gpPct: ['actualGP', 'actualPO'], plannedUtil: ['planned', 'capacity'], actualUtil: ['actual', 'capacity'], utilPct: ['totHours', 'planHours'] }[c.k]; if (gp) { const a = sum(rows, r => num(r[gp[0]])), b = sum(rows, r => num(r[gp[1]])); totals[i] = b > 0 ? a / b * 100 : null; } } });
   return { rows, cols, totals };
@@ -4072,7 +4077,7 @@ ACT.jcDetail = el => {
     body = tbl([{ l: 'Line', f: r => r[3] ? `<b>${esc(r[0])}</b>` : esc(r[0]) }, { l: `Amount (${cur})`, r: 1, f: r => r[4] === 'pct' ? `<b>${pct(r[1], 2)}</b>` : r[2] ? `<button class="linkish" data-act="jcDetail" data-job="${job.id}" data-w="${r[2]}">${fmtN(r[1])}</button>` : `<b>${fmtN(r[1])}</b>` }, { l: '% of PO', r: 1, f: r => r[4] === 'pct' || x.actualPO <= 0 ? '' : pct(r[1] / x.actualPO * 100, 1) }], rows)
       + `<p class="small muted" style="margin:10px 0 0">GP = PO value − total actual cost · GP % = GP ÷ PO value × 100. Click an amount for its breakdown.${!x.hasActuals ? ' <b>No actual costs recorded yet.</b>' : ''}</p>`;
   }
-  modal({ title: `${title}<div class="small muted" style="font-weight:400">${esc(job.description || '')} · ${esc(nameOf('customers', job.customerId))}</div>`, size, body, foot: `<a class="btn" href="#/job/${job.id}/financials" data-close>Open job</a><button class="btn primary" data-close type="button">Close</button>` });
+  modal({ title: `${title}<div class="small muted" style="font-weight:400">${esc(job.description || '')} · ${esc(nameOf('customers', job.customerId))}</div>`, size, body, foot: `<button class="btn" type="button" data-act="printModal">${ic('print', 'sm')}Print / PDF</button><a class="btn" href="#/job/${job.id}/financials" data-close>Open job</a><button class="btn primary" data-close type="button">Close</button>` });
 };
 let KB_BOUND = false, KB_DRAG = null;
 function bindKanban() {
@@ -4111,6 +4116,7 @@ VIEWS.reports = (root, r) => {
   root.innerHTML = `<div class="page-head"><div class="t"><h1>${esc(R.name)}</h1><p>${esc(R.desc)}${R.fin && !can('viewFinancials') ? ' <b>Financial columns are hidden for your role.</b>' : ''}</p></div>
     <div class="actions no-print">${can('exportReports') ? `<button class="btn" data-act="repCSV" data-r="${R.id}">${ic('download', 'sm')}CSV</button><button class="btn" data-act="repXLS" data-r="${R.id}">${ic('download', 'sm')}Excel</button>` : ''}<button class="btn" data-act="print">${ic('print', 'sm')}Print / PDF</button></div></div>
   <div class="filters">
+    <label class="search" style="margin:0"><span class="sr">Search this report</span>${ic('search', 'sm')}<input type="search" placeholder="Search this report" value="${esc(f.q || '')}" data-chg="rf" data-r="${R.id}" data-k="q" data-focus-key="repq_${R.id}" style="min-width:200px"></label>
     ${fl.includes('date') ? `<span class="lbl">${esc(R.dateNote || 'Opened')}</span><input type="date" aria-label="From" value="${f.from}" data-chg="rf" data-r="${R.id}" data-k="from"><span class="muted">to</span><input type="date" aria-label="To" value="${f.to}" data-chg="rf" data-r="${R.id}" data-k="to">` : ''}
     ${fl.includes('type') ? sel('type', JOB_TYPES.filter(canType), 'All job types') : ''}${fl.includes('cust') ? sel('cust', custOpts(f.cust), 'All customers') : ''}${fl.includes('ecl') ? sel('ecl', ecOpts(f.ecl), 'All end-clients') : ''}
     ${fl.includes('etype') ? sel('etype', [['inhouse', 'In-house'], ['outsourced', 'Outsourced']], 'In-house + outsourced') : ''}${fl.includes('sup') ? sel('sup', supOpts(f.sup), 'All suppliers') : ''}${fl.includes('emp') ? sel('emp', empOpts([f.emp]).map(([v, l]) => [v, l.split(' · ')[0]]), 'All employees') : ''}
@@ -4150,25 +4156,31 @@ function statusMulti(rid, f) {
 }
 CHG.rstat = el => { const f = VS['rep_' + el.dataset.r]; const cur = Array.isArray(f.status) ? f.status.slice() : (f.status ? [f.status] : []); const v = el.dataset.v; const i = cur.indexOf(v); if (el.checked && i < 0) cur.push(v); if (!el.checked && i >= 0) cur.splice(i, 1); f.status = cur; VS['rv_' + el.dataset.r].page = 1; VS.dd = 'rs_' + el.dataset.r; rerender(); };
 ACT.rstatAll = el => { const f = VS['rep_' + el.dataset.r]; f.status = el.dataset.v === '1' ? APP.db.settings.jobStatuses.slice() : []; VS['rv_' + el.dataset.r].page = 1; VS.dd = 'rs_' + el.dataset.r; rerender(); };
-ACT.repReset = el => { const R = REPORTS.find(x => x.id === el.dataset.r); VS['rep_' + R.id] = Object.assign({ from: '', to: '', type: '', cust: '', ecl: '', sup: '', emp: '', status: [], inv: '', etype: '' }, R.defaults ? R.defaults() : {}); VS.dd = ''; rerender(); };
+ACT.repReset = el => { const R = REPORTS.find(x => x.id === el.dataset.r); VS['rep_' + R.id] = Object.assign({ from: '', to: '', type: '', cust: '', ecl: '', sup: '', emp: '', status: [], inv: '', etype: '', q: '' }, R.defaults ? R.defaults() : {}); VS.dd = ''; rerender(); };
 function repExport(id, fn) { const R = REPORTS.find(x => x.id === id); const { rows, cols, totals } = repData(R, VS['rep_' + id]); const s = VS['rv_' + id]; const tc = cols.map(c => ({ k: c.k, val: r => r[c.k] })); const sorted = s.sort ? sortRows(rows, tc, s.sort, s.dir) : rows; const data = sorted.map(r => cols.map(c => repRaw(c, r[c.k]))); if (totals) data.push(totals.map((v, i) => i === 0 ? 'Total' : repRaw(cols[i], v))); fn(R.id + '_' + todayISO(), cols.map(c => c.label + (c.t === 'money' ? ` (${APP.db.settings.currency})` : '')), data); }
 ACT.repCSV = el => repExport(el.dataset.r, exportCSV);
 ACT.repXLS = el => repExport(el.dataset.r, exportXLS);
 /* Print: pick portrait or landscape from the widest table on the page and scale it so every column fits one page width */
 const PRINT_PX = { portrait: 703, landscape: 1032 }; // A4 printable width at 96 dpi with 12 mm margins
-function smartPrint() {
+function smartPrint(rootSel = '#view') {
   // narrowest width at which every column still fits (text columns may wrap; numbers never do) + the column count decide the layout
   const measure = (t, mode) => { const saved = t.getAttribute('style') || ''; t.style.width = mode; t.style.minWidth = '0'; t.style.maxWidth = 'none'; const w = t.offsetWidth; t.setAttribute('style', saved); return w; };
-  document.body.classList.add('print-measure'); const tables = $$('#view table.dt'); const minW = Math.max(360, ...tables.map(t => measure(t, 'min-content'))); document.body.classList.remove('print-measure'); const cols = Math.max(0, ...tables.map(t => t.tHead ? t.tHead.rows[0].cells.length : 0));
+  document.body.classList.add('print-measure'); const tables = $$(rootSel + ' table.dt'); const minW = Math.max(360, ...tables.map(t => measure(t, 'min-content'))); document.body.classList.remove('print-measure'); const cols = Math.max(0, ...tables.map(t => t.tHead ? t.tHead.rows[0].cells.length : 0));
   const orient = (cols <= 8 && minW <= PRINT_PX.portrait / 0.85) ? 'portrait' : 'landscape'; const scale = Math.max(0.45, Math.min(1, (PRINT_PX[orient] - 4) / minW)); const need = minW;
   const st = document.createElement('style'); st.id = 'printRule';
-  st.textContent = `@page{size:A4 ${orient};margin:12mm}@media print{#view{zoom:${scale.toFixed(3)}}@supports not (zoom:1){#view{zoom:1;transform:scale(${scale.toFixed(3)});transform-origin:0 0;width:${(100 / scale).toFixed(2)}%}}}`;
+  const tgt = rootSel === '#view' ? '#view' : rootSel; st.textContent = `@page{size:A4 ${orient};margin:12mm}@media print{${tgt}{zoom:${scale.toFixed(3)}}@supports not (zoom:1){${tgt}{zoom:1;transform:scale(${scale.toFixed(3)});transform-origin:0 0;width:${(100 / scale).toFixed(2)}%}}}`;
   document.head.appendChild(st); document.body.classList.add('print-scaled');
   const done = () => { st.remove(); document.body.classList.remove('print-scaled'); window.removeEventListener('afterprint', done); };
   window.addEventListener('afterprint', done); setTimeout(() => { window.print(); setTimeout(done, 2000); }, 30);
   return { orient, scale, need };
 }
 ACT.print = () => smartPrint();
+/* Print / PDF of the open dialog only (e.g. a cost breakdown from a report) */
+ACT.printModal = el => {
+  const ov = el.closest('.overlay'); if (!ov) return; ov.classList.add('print-target'); document.body.classList.add('print-modal');
+  const done = () => { ov.classList.remove('print-target'); document.body.classList.remove('print-modal'); window.removeEventListener('afterprint', done); };
+  window.addEventListener('afterprint', done); setTimeout(() => { smartPrint('.overlay.print-target .modal-b'); setTimeout(done, 2500); }, 30);
+};
 
 /* =====================================================================
    Settings — application settings, users, roles & permissions, audit, data, self-tests
