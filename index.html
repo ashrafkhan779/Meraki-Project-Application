@@ -393,6 +393,10 @@ details.sec>.sec-b{padding:4px 16px 16px;border-top:1px solid var(--rule);paddin
 
 button.linkish{background:none;border:0;padding:0;font:inherit;font-family:var(--f-num);color:var(--accent);cursor:pointer;text-decoration:underline dotted;text-underline-offset:3px}button.linkish:hover{text-decoration-style:solid}
 body.print-measure .dt th{white-space:normal}body.print-measure .dt td,body.print-measure .dt th{padding:6px 8px}
+/* dropdown with checkboxes (report status filter) */
+.dd{position:relative;display:inline-block}.dd>summary{list-style:none;display:inline-flex;align-items:center;gap:6px;cursor:pointer;height:34px}.dd>summary::-webkit-details-marker{display:none}.dd>summary .chev{transition:transform var(--t)}.dd[open]>summary .chev{transform:rotate(90deg)}
+.dd-menu{position:absolute;top:calc(100% + 4px);left:0;z-index:40;min-width:220px;background:#fff;border:1px solid var(--border);border-radius:var(--r-sm);box-shadow:0 10px 30px rgba(15,23,42,.14);padding:6px}
+.dd-item{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:6px;cursor:pointer;font-size:13px;white-space:nowrap}.dd-item:hover{background:var(--neutral-bg)}.dd-foot{display:flex;gap:6px;justify-content:space-between;padding:6px 4px 2px;border-top:1px solid var(--rule);margin-top:4px}
 /* Job Status kanban */
 .kanban{display:flex;gap:12px;overflow-x:auto;padding:2px 2px 10px;align-items:flex-start}
 .kcol{flex:0 0 290px;max-width:290px;background:var(--neutral-bg);border-radius:var(--r);display:flex;flex-direction:column;max-height:calc(100vh - 330px);min-height:140px;border:1px solid transparent;transition:border-color var(--t),background var(--t)}
@@ -1753,6 +1757,7 @@ function bindItemPicker() {
 /* ---------------- global listeners ---------------- */
 function bindGlobal() {
   bindItemPicker();
+  document.addEventListener('click', e => { const inside = e.target.closest('details.dd'); $$('details.dd[open]').forEach(d => { if (d !== inside) { d.removeAttribute('open'); if (VS.dd === d.dataset.dd) VS.dd = ''; } }); if (inside && e.target.closest('summary')) VS.dd = inside.open ? '' : inside.dataset.dd; });
   if (!$('#toasts')) document.body.insertAdjacentHTML('beforeend', '<div class="toasts" id="toasts" role="status" aria-live="polite"></div><div class="tip" id="tip" role="tooltip"></div>');
   document.addEventListener('click', e => {
     const d = e.target.closest('[data-drill]'); if (d) { location.hash = d.dataset.drill; return; }
@@ -3770,7 +3775,7 @@ ACT.stMove = () => {
 const RF = { date: ['from', 'to'], type: 'type', cust: 'cust', ecl: 'ecl', sup: 'sup', emp: 'emp', status: 'status', inv: 'inv' };
 function repJobs(f, extra) {
   return APP.db.jobs.filter(j => !j.archived && canType(j.type) && (!f.type || j.type === f.type) && (!f.cust || j.customerId === f.cust) && (!f.ecl || j.endClientId === f.ecl)
-    && (!f.status || j.status === f.status) && (!f.inv || Calc.jobInvoiceStatus(j) === f.inv) && (!f.from || j.openingDate >= f.from) && (!f.to || j.openingDate <= f.to) && (!extra || extra(j)));
+    && (!f.status || (Array.isArray(f.status) ? (!f.status.length || f.status.includes(j.status)) : j.status === f.status)) && (!f.inv || Calc.jobInvoiceStatus(j) === f.inv) && (!f.from || j.openingDate >= f.from) && (!f.to || j.openingDate <= f.to) && (!extra || extra(j)));
 }
 const inRange = (d, f) => (!f.from || (d && d >= f.from)) && (!f.to || (d && d <= f.to));
 const gpRow = (j) => { const x = Calc.job(j); return { jobNo: j.jobNo, _id: j.id, type: j.type, customer: nameOf('customers', j.customerId), status: j.status, ...x }; };
@@ -4108,7 +4113,7 @@ VIEWS.reports = (root, r) => {
     ${fl.includes('date') ? `<span class="lbl">${esc(R.dateNote || 'Opened')}</span><input type="date" aria-label="From" value="${f.from}" data-chg="rf" data-r="${R.id}" data-k="from"><span class="muted">to</span><input type="date" aria-label="To" value="${f.to}" data-chg="rf" data-r="${R.id}" data-k="to">` : ''}
     ${fl.includes('type') ? sel('type', JOB_TYPES.filter(canType), 'All job types') : ''}${fl.includes('cust') ? sel('cust', custOpts(f.cust), 'All customers') : ''}${fl.includes('ecl') ? sel('ecl', ecOpts(f.ecl), 'All end-clients') : ''}
     ${fl.includes('etype') ? sel('etype', [['inhouse', 'In-house'], ['outsourced', 'Outsourced']], 'In-house + outsourced') : ''}${fl.includes('sup') ? sel('sup', supOpts(f.sup), 'All suppliers') : ''}${fl.includes('emp') ? sel('emp', empOpts([f.emp]).map(([v, l]) => [v, l.split(' · ')[0]]), 'All employees') : ''}
-    ${fl.includes('status') ? sel('status', APP.db.settings.jobStatuses, 'All statuses') : ''}${fl.includes('inv') ? sel('inv', R.id === 'receivables' ? ['Unpaid', 'Partially Paid', 'Paid'] : INVOICE_STATUSES, 'Any invoice status') : ''}
+    ${fl.includes('status') ? statusMulti(R.id, f) : ''}${fl.includes('inv') ? sel('inv', R.id === 'receivables' ? ['Unpaid', 'Partially Paid', 'Paid'] : INVOICE_STATUSES, 'Any invoice status') : ''}
     <button class="btn ghost sm" data-act="repReset" data-r="${R.id}">Reset</button><span class="spacer" style="flex:1"></span><span class="small muted">${rows.length} rows · generated ${fmtDT(nowISO())}</span>
   </div>
   ${R.summary && rows.length ? `<div class="card" style="padding:12px 16px;margin-bottom:14px">${R.summary(rows)}</div>` : ''}
@@ -4134,7 +4139,17 @@ function groupedReportTable(R, cols, tcols, rows, totals, s) {
 ACT.repGroup = el => { const o = VS['rg_' + el.dataset.r] ||= {}; o[el.dataset.g] = !o[el.dataset.g]; rerender(); };
 ACT.repGroupAll = el => { const R = REPORTS.find(x => x.id === el.dataset.r); const rows = R.rows(VS['rep_' + R.id] || {}); const names = [...new Set(rows.map(r => r[R.group.key] || 'Other'))]; VS['rg_' + R.id] = el.dataset.v === '1' ? Object.fromEntries(names.map(n => [n, true])) : {}; rerender(); };
 CHG.rf = el => { VS['rep_' + el.dataset.r][el.dataset.k] = el.value; VS['rv_' + el.dataset.r].page = 1; rerender(); };
-ACT.repReset = el => { const R = REPORTS.find(x => x.id === el.dataset.r); VS['rep_' + R.id] = Object.assign({ from: '', to: '', type: '', cust: '', ecl: '', sup: '', emp: '', status: '', inv: '', etype: '' }, R.defaults ? R.defaults() : {}); rerender(); };
+/* status filter: pick any number of statuses (empty = all) */
+function statusMulti(rid, f) {
+  const sel = Array.isArray(f.status) ? f.status : (f.status ? [f.status] : []); const all = APP.db.settings.jobStatuses;
+  const label = !sel.length ? 'All statuses' : sel.length === 1 ? sel[0] : sel.length === all.length ? 'All statuses' : `${sel.length} statuses`;
+  return `<details class="dd" data-dd="rs_${rid}" ${VS.dd === 'rs_' + rid ? 'open' : ''}><summary class="btn sm" aria-label="Status filter" title="${esc(sel.join(', ') || 'All statuses')}">${esc(label)}${ic('chevron-right', 'sm chev')}</summary>
+    <div class="dd-menu" role="group" aria-label="Statuses">${all.map(st => `<label class="check dd-item"><input type="checkbox" data-chg="rstat" data-r="${rid}" data-v="${esc(st)}" ${sel.includes(st) ? 'checked' : ''}> ${statusBadge(st)}</label>`).join('')}
+    <div class="dd-foot"><button type="button" class="btn ghost sm" data-act="rstatAll" data-r="${rid}" data-v="1">Select all</button><button type="button" class="btn ghost sm" data-act="rstatAll" data-r="${rid}" data-v="0">Clear</button></div></div></details>`;
+}
+CHG.rstat = el => { const f = VS['rep_' + el.dataset.r]; const cur = Array.isArray(f.status) ? f.status.slice() : (f.status ? [f.status] : []); const v = el.dataset.v; const i = cur.indexOf(v); if (el.checked && i < 0) cur.push(v); if (!el.checked && i >= 0) cur.splice(i, 1); f.status = cur; VS['rv_' + el.dataset.r].page = 1; VS.dd = 'rs_' + el.dataset.r; rerender(); };
+ACT.rstatAll = el => { const f = VS['rep_' + el.dataset.r]; f.status = el.dataset.v === '1' ? APP.db.settings.jobStatuses.slice() : []; VS['rv_' + el.dataset.r].page = 1; VS.dd = 'rs_' + el.dataset.r; rerender(); };
+ACT.repReset = el => { const R = REPORTS.find(x => x.id === el.dataset.r); VS['rep_' + R.id] = Object.assign({ from: '', to: '', type: '', cust: '', ecl: '', sup: '', emp: '', status: [], inv: '', etype: '' }, R.defaults ? R.defaults() : {}); VS.dd = ''; rerender(); };
 function repExport(id, fn) { const R = REPORTS.find(x => x.id === id); const { rows, cols, totals } = repData(R, VS['rep_' + id]); const s = VS['rv_' + id]; const tc = cols.map(c => ({ k: c.k, val: r => r[c.k] })); const sorted = s.sort ? sortRows(rows, tc, s.sort, s.dir) : rows; const data = sorted.map(r => cols.map(c => repRaw(c, r[c.k]))); if (totals) data.push(totals.map((v, i) => i === 0 ? 'Total' : repRaw(cols[i], v))); fn(R.id + '_' + todayISO(), cols.map(c => c.label + (c.t === 'money' ? ` (${APP.db.settings.currency})` : '')), data); }
 ACT.repCSV = el => repExport(el.dataset.r, exportCSV);
 ACT.repXLS = el => repExport(el.dataset.r, exportXLS);
