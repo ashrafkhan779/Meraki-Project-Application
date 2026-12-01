@@ -2462,7 +2462,9 @@ function attentionTable(F, t) {
 CHG.ovf = el => { vs('ov', {})[el.dataset.k] = el.value; rerender(); };
 CHG.ovp = el => { const f = VS.ov; const k = el.dataset.k; f[k] = el.value; if (k === 'year') { f.q = ''; f.m = ''; } if (k === 'q' && f.m && !periodMonths(f).map(absToKey).includes(f.m)) f.m = ''; rerender(); };
 ACT.ovType = el => { const v = el.dataset.v; const f = VS.ov; if (!v) f.types = []; else { const i = f.types.indexOf(v); if (i >= 0) f.types.splice(i, 1); else f.types.push(v); if (f.types.length === JOB_TYPES.length) f.types = []; } rerender(); };
-ACT.ovReset = () => { VS.ov = { year: '', q: '', m: '', types: [], cust: '', ecl: '', status: '', ttype: VS.ov?.ttype || 'inhouse', ttm: '', ttc: '' }; rerender(); };
+ACT.ovReset = () => { VS.ov = { year: '', q: '', m: '', types: [], cust: '', ecl: '', status: '', ttype: VS.ov?.ttype || 'inhouse', ttm: '', ttc: [] }; rerender(); };
+CHG.ovClient = el => { VS.ov.ttc = toggleIn(VS.ov.ttc, el.dataset.v, el.checked); VS.dd = 'ovc'; rerender(); };
+ACT.ovClientAll = el => { VS.ov.ttc = el.dataset.v === '1' ? clientList().slice() : []; VS.dd = 'ovc'; rerender(); };
 ACT.ovTT = el => { VS.ov.ttype = el.dataset.v; rerender(); };
 
 /* =====================================================================
@@ -2479,7 +2481,7 @@ function matrixSection(jobs, f, P, fin, jl) {
   /* --- job title matrix --- */
   const hpd = APP.db.settings.hoursPerDay || 8; let wdays = 0; for (let d = win.from; d <= win.to && wdays < 400; d = addDays(d, 1)) if (isWorkDay(d)) wdays++;
   const CATS = ['Management', 'Engineer', 'Worker', 'Uncategorised'];
-  const TT = f.ttype || 'inhouse'; const wantType = ty => TT === 'all' || ty === TT; const TC = clientList().includes(f.ttc) ? f.ttc : ''; const wantClient = e => !TC || !e || e.type !== 'inhouse' || clientOf(e) === TC;
+  const TT = f.ttype || 'inhouse'; const wantType = ty => TT === 'all' || ty === TT; const TC = (Array.isArray(f.ttc) ? f.ttc : (f.ttc ? [f.ttc] : [])).filter(c => clientList().includes(c)); const wantClient = e => !TC.length || !e || e.type !== 'inhouse' || TC.includes(clientOf(e));
   const catOf = e => CATS.includes(e?.category) ? e.category : 'Uncategorised';
   const Z = () => ({ capacity: 0, planned: 0, actual: 0, cost: 0, pDays: 0, aDays: 0, pHead: 0, aHead: 0, jobIds: new Set() });
   const titles = {}; const T = (cat, name, comp = '') => titles[comp + '|' + cat + '|' + name] ||= { ...Z(), comp, cat, title: name, heads: 0, people: {}, jobs: {} };
@@ -2589,7 +2591,7 @@ function matrixSection(jobs, f, P, fin, jl) {
       }) : emptyMini('No jobs in scope')}</div></section>
     <section class="card c6"><div class="card-h"><h2>Project engineers <span class="sub">· jobs in scope</span></h2></div><div class="card-b" style="padding:8px 0 0">${engTable(engRows('projectEngineerId'), 'pe', 'Project engineer matrix')}</div></section>
     <section class="card c6"><div class="card-h"><h2>Service engineers <span class="sub">· jobs in scope</span></h2></div><div class="card-b" style="padding:8px 0 0">${engTable(engRows('serviceEngineerId'), 'se', 'Service engineer matrix')}</div></section>
-    <section class="card c12"><div class="card-h"><h2>Hours by job title <span class="sub">· ${esc(win.label)}</span></h2><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><select aria-label="Assign to client" data-chg="ovf" data-k="ttc" style="width:auto;min-width:130px;height:32px" title="In-house employees assigned to this client">${opt(clientList().map(c => [c, c]), TC, 'All clients')}</select><select aria-label="Month for this matrix" data-chg="ovf" data-k="ttm" style="width:auto;min-width:190px;height:32px" title="Month shown in this matrix — independent of the page period">${opt(ttMonths.map(m => [m, monthLabel(m) + (m === t.slice(0, 7) ? ' · current' : '')]), ttm, P.from ? 'Page period · ' + P.label : 'Current month (page period)')}</select><div class="seg" role="group" aria-label="Employee type">${[['inhouse', 'In-house'], ['outsourced', 'Outsourced'], ['all', 'All']].map(([v, l]) => `<button aria-pressed="${TT === v}" data-act="ovTT" data-v="${v}">${l}</button>`).join('')}</div></div></div>
+    <section class="card c12"><div class="card-h"><h2>Hours by job title <span class="sub">· ${esc(win.label)}</span></h2><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">${multiDD({ id: 'ovc', sel: TC, opts: clientList().map(c => [c, c]), all: 'All clients', unit: 'clients', chg: 'ovClient', act: 'ovClientAll' })}<select aria-label="Month for this matrix" data-chg="ovf" data-k="ttm" style="width:auto;min-width:190px;height:32px" title="Month shown in this matrix — independent of the page period">${opt(ttMonths.map(m => [m, monthLabel(m) + (m === t.slice(0, 7) ? ' · current' : '')]), ttm, P.from ? 'Page period · ' + P.label : 'Current month (page period)')}</select><div class="seg" role="group" aria-label="Employee type">${[['inhouse', 'In-house'], ['outsourced', 'Outsourced'], ['all', 'All']].map(([v, l]) => `<button aria-pressed="${TT === v}" data-act="ovTT" data-v="${v}">${l}</button>`).join('')}</div></div></div>
       <div class="card-b" style="padding:8px 0 0">${trows.length ? titleTable() : emptyMini('No employees yet')}
       <p class="small muted" style="padding:8px 16px 12px;margin:0">${TT === 'outsourced' ? `Outsourced capacity = days actually used in this window (or the planned days when nothing is booked yet) × hours/day × availability. Headcount is summed from the job manpower lines (actual; “p” = planned only).` : TT === 'inhouse' ? `In-house capacity = active people × ${wdays} working days × ${hpd} h × availability.` : `In-house capacity = active people × ${wdays} working days × ${hpd} h × availability; outsourced capacity = days actually used (or planned) × hours/day.`} Planned/actual hours are manpower lines dated in this window on jobs in scope. % used = actual ÷ capacity (green at 80 % or more, red below); Difference = capacity − actual. ${TT === 'outsourced' ? 'Click a job title to list the outsourcing companies supplying it, a company for its job numbers, and a job for the people on it.' : 'Click a category to list its job titles, a title for its job numbers, and a job for the people on it.'} Jobs = distinct jobs with manpower lines in this window. A person listed under a job shows that job's hours against their capacity for the whole window; people with no job line are listed under their title with their full capacity.</p></div></section>
   </div>`;
@@ -2833,7 +2835,10 @@ const rateCell = l => can('viewCostRates') ? fmtN(l.rate) : '<span class="faint"
 const lineCost = (v) => can('viewCostRates') ? money(v, { cur: false }) : '<span class="faint">•••</span>';
 
 function tabManpower(root, job, x) {
-  const P = L(job.id, 'plannedManpower'), A = L(job.id, 'actualManpower');
+  const P = L(job.id, 'plannedManpower'), A0 = L(job.id, 'actualManpower');
+  const ms = vs('mp_' + job.id, { aq: '' }); const aq = (ms.aq || '').toLowerCase().split(/\s+/).filter(Boolean);
+  const A = aq.length ? A0.filter(l => { const e = get('employees', l.employeeId); const hay = `${l.resourceName || ''} ${e?.name || ''} ${e?.title || ''} ${e?.code || ''} ${l.resourceType === 'outsourced' ? 'outsourced ' + nameOf('suppliers', l.supplierId) : 'in-house'} ${fmtDate(l.dateFrom)} ${l.dateTo ? fmtDate(l.dateTo) : ''} ${l.comments || ''}`.toLowerCase(); return aq.every(t => hay.includes(t)); }) : A0;
+  const aSearch = A0.length ? `<label class="search" style="margin:0"><span class="sr">Search actual manpower</span>${ic('search', 'sm')}<input type="search" placeholder="Search employee, title, company, date" value="${esc(ms.aq)}" data-chg="mpq" data-job="${job.id}" data-focus-key="mpq" style="min-width:230px"></label>${ms.aq ? `<span class="small muted nowrap">${A.length} of ${A0.length}</span>` : ''}` : '';
   const supName = l => l.resourceType === 'outsourced' ? esc(nameOf('suppliers', l.supplierId)) : '<span class="faint">In-house</span>';
   const cols = (dLabel, dFrom, dTo) => [
     { k: 'resourceName', label: 'Employee / resource', fmt: l => `<b style="font-weight:600">${esc(l.resourceName)}</b>${l.assignmentId ? ' <span class="badge b-info nodot">Roster</span>' : ''}<div class="small faint">${supName(l)}</div>` },
@@ -2852,7 +2857,7 @@ function tabManpower(root, job, x) {
     ['Planned → actual cost', `${compactF(x.plannedManpower)} → ${compactF(x.actualManpower)}`, ''],
     ['Cost variance', x.actualManpower ? varHTML(r2(x.actualManpower - x.plannedManpower)) : '<span class="faint">—</span>', x.actualManpower > x.plannedManpower ? '<b class="var-unf" style="font-size:12px">Over budget</b>' : (x.actualManpower ? '<span class="var-fav" style="font-size:12px">Under budget</span>' : '')],
   ]) + costCard('Planned manpower', 'headcount × hours per day × days × rate', 'plannedManpower', job, cols('Planned dates', 'startDate', 'endDate'), P, 'Add planned line', P.length ? foot('plannedManpower', x.plannedHeadcount, x.plannedHours, x.plannedManpower) : '')
-    + costCard('Actual manpower', 'one employee per line recommended; repeat lines for different dates/shifts', 'actualManpower', job, cols('Work date(s)', 'dateFrom', 'dateTo'), A, 'Add actual line', A.length ? foot('actualManpower', x.actualHeadcount, x.actualHours, x.actualManpower) : '')
+    + costCard('Actual manpower', 'one employee per line recommended; repeat lines for different dates/shifts', 'actualManpower', job, cols('Work date(s)', 'dateFrom', 'dateTo'), A, 'Add actual line', A.length ? (aq.length ? foot('actualManpower', sum(A, l => num(l.headcount)), r2(sum(A, Calc.mpHours)), r2(sum(A, Calc.mp))) : foot('actualManpower', x.actualHeadcount, x.actualHours, x.actualManpower)) : '', aSearch, !!aq.length)
     + `<p class="small muted">${ic('info', 'sm')} Days default to the working days between the dates (working calendar in Settings) and can be edited per line — e.g. if the crew works weekends.${can('rosterAssign') && !job.locked ? ` To book named employees with conflict checks, use <a href="#/roster?job=${job.id}">Roster Planner → Assign</a>; assignments appear here automatically.` : ''}</p>`;
 }
 const compactF = v => can('viewFinancials') ? compact(v) : '•••';
@@ -2892,6 +2897,7 @@ function tabMaterials(root, job, x) {
     + `<section class="card" style="margin-bottom:14px"><div class="card-h"><h2>Internal store transfers <span class="sub">· issued from company store to this job</span></h2><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">${TR0.length ? searchBox('tq', ms.tq, 'Search item, SKU, transfer ref., store', TR.length, TR0.length) : ''}${ed ? `<button class="btn sm primary" data-act="addTransfer" data-job="${job.id}">${ic('truck', 'sm')}Post transfer</button>` : ''}</div></div>
       <div class="card-b" style="padding:10px 0 0">${TR.length ? tableHTML({ caption: 'Store transfers', cols: trCols, rows: TR, sticky: false }) : tqs.length ? `<div class="empty" style="padding:22px">${ic('search')}<b>No transfers match the search</b>Clear the search box to see all store transfers.</div>` : `<div class="empty" style="padding:22px">${ic('package')}<b>No store transfers</b>Transfers are costed at weighted-average store cost (or a confirmed manual cost) and cannot be posted twice.</div>`}</div></section>`;
 }
+CHG.mpq = el => { const ms = vs('mp_' + el.dataset.job, { aq: '' }); ms.aq = el.value; rerender(); };
 CHG.matq = el => { const ms = vs('mat_' + el.dataset.job, { q: '', tq: '' }); ms[el.dataset.k] = el.value; rerender(); };
 function tabMisc(root, job, x) {
   const P = L(job.id, 'plannedMisc'), A = L(job.id, 'actualMisc');
@@ -3841,7 +3847,7 @@ const REPORTS = [
     cols: [['category', 'Category'], ['name', 'Employee'], ['etype', 'Type'], ['client', 'Client'], ['company', 'Outsourcing company'], ['title', 'Job title'], ['capacity', 'Capacity h', 'num'], ['leave', 'Leave days', 'int'], ['planned', 'Rostered h', 'num'], ['actual', 'Actual h', 'num'], ['actualDays', 'Days used', 'num'], ['plannedUtil', 'Rostered %', 'pct'], ['actualUtil', 'Actual %', 'pct'], ['cost', 'Actual cost', 'money'], ['jobsUsed', 'Jobs used (actual hours)']],
     rows: f => {
       const from = f.from || todayISO().slice(0, 8) + '01', to = f.to || todayISO(); const hpd = APP.db.settings.hoursPerDay;
-      return APP.db.employees.filter(e => !e.archived && e.status === 'Active' && (!f.emp || e.id === f.emp) && (!f.etype || e.type === f.etype) && (!f.client || clientOf(e) === f.client)).map(e => {
+      return APP.db.employees.filter(e => !e.archived && e.status === 'Active' && (!f.emp || e.id === f.emp) && (!f.etype || e.type === f.etype) && (!f.client || !f.client.length || (Array.isArray(f.client) ? f.client.includes(clientOf(e)) : clientOf(e) === f.client))).map(e => {
         let cap = 0, lv = 0, pl = 0;
         for (let d = from; d <= to; d = addDays(d, 1)) { if (!isWorkDay(d)) continue; if (onLeave(e.id, d)) { lv++; continue; } cap += hpd * capacityOf(e) / 100; pl += sum(loadOn(e.id, d).concat((idx().asgByEmp[e.id] || []).filter(a => a.status === 'Completed' && a.startDate <= d && a.endDate >= d)), a => hpd * num(a.allocationPct) / 100); }
         const act = APP.db.actualManpower.filter(l => !l.archived && l.employeeId === e.id && l.dateFrom >= from && l.dateFrom <= to && !get('jobs', l.jobId)?.archived);
@@ -4127,7 +4133,7 @@ VIEWS.reports = (root, r) => {
     <label class="search" style="margin:0"><span class="sr">Search this report</span>${ic('search', 'sm')}<input type="search" placeholder="Search this report" value="${esc(f.q || '')}" data-chg="rf" data-r="${R.id}" data-k="q" data-focus-key="repq_${R.id}" style="min-width:200px"></label>
     ${fl.includes('date') ? `<span class="lbl">${esc(R.dateNote || 'Opened')}</span><input type="date" aria-label="From" value="${f.from}" data-chg="rf" data-r="${R.id}" data-k="from"><span class="muted">to</span><input type="date" aria-label="To" value="${f.to}" data-chg="rf" data-r="${R.id}" data-k="to">` : ''}
     ${fl.includes('type') ? sel('type', JOB_TYPES.filter(canType), 'All job types') : ''}${fl.includes('cust') ? sel('cust', custOpts(f.cust), 'All customers') : ''}${fl.includes('ecl') ? sel('ecl', ecOpts(f.ecl), 'All end-clients') : ''}
-    ${fl.includes('etype') ? sel('etype', [['inhouse', 'In-house'], ['outsourced', 'Outsourced']], 'In-house + outsourced') : ''}${fl.includes('client') ? sel('client', clientList().map(c => [c, c]), 'All clients') : ''}${fl.includes('sup') ? sel('sup', supOpts(f.sup), 'All suppliers') : ''}${fl.includes('emp') ? sel('emp', empOpts([f.emp]).map(([v, l]) => [v, l.split(' · ')[0]]), 'All employees') : ''}
+    ${fl.includes('etype') ? sel('etype', [['inhouse', 'In-house'], ['outsourced', 'Outsourced']], 'In-house + outsourced') : ''}${fl.includes('client') ? multiDD({ id: 'rc_' + R.id, sel: Array.isArray(f.client) ? f.client : (f.client ? [f.client] : []), opts: clientList().map(c => [c, c]), all: 'All clients', unit: 'clients', chg: 'rclient', act: 'rclientAll', data: { r: R.id } }) : ''}${fl.includes('sup') ? sel('sup', supOpts(f.sup), 'All suppliers') : ''}${fl.includes('emp') ? sel('emp', empOpts([f.emp]).map(([v, l]) => [v, l.split(' · ')[0]]), 'All employees') : ''}
     ${fl.includes('status') ? statusMulti(R.id, f) : ''}${fl.includes('inv') ? sel('inv', R.id === 'receivables' ? ['Unpaid', 'Partially Paid', 'Paid'] : INVOICE_STATUSES, 'Any invoice status') : ''}
     <button class="btn ghost sm" data-act="repReset" data-r="${R.id}">Reset</button><span class="spacer" style="flex:1"></span><span class="small muted">${rows.length} rows · generated ${fmtDT(nowISO())}</span>
   </div>
@@ -4156,6 +4162,15 @@ ACT.repGroup = el => { const o = VS['rg_' + el.dataset.r] ||= {}; o[el.dataset.g
 ACT.repGroupAll = el => { const R = REPORTS.find(x => x.id === el.dataset.r); const rows = R.rows(VS['rep_' + R.id] || {}); const names = [...new Set(rows.map(r => r[R.group.key] || 'Other'))]; VS['rg_' + R.id] = el.dataset.v === '1' ? Object.fromEntries(names.map(n => [n, true])) : {}; rerender(); };
 CHG.rf = el => { VS['rep_' + el.dataset.r][el.dataset.k] = el.value; VS['rv_' + el.dataset.r].page = 1; rerender(); };
 /* status filter: pick any number of statuses (empty = all) */
+/* generic checkbox dropdown: opts = [[value,label]], sel = array; chg/act handlers receive data-* attributes */
+function multiDD({ id, sel, opts, all = 'All', unit = 'selected', chg, act, data = {}, badge }) {
+  const attrs = Object.entries(data).map(([k, v]) => `data-${k}="${esc(v)}"`).join(' ');
+  const label = !sel.length || sel.length === opts.length ? all : sel.length === 1 ? (opts.find(o => o[0] === sel[0])?.[1] || sel[0]) : `${sel.length} ${unit}`;
+  return `<details class="dd" data-dd="${id}" ${VS.dd === id ? 'open' : ''}><summary class="btn sm" title="${esc(sel.join(', ') || all)}">${esc(label)}${ic('chevron-right', 'sm chev')}</summary>
+    <div class="dd-menu" role="group">${opts.map(([v, l]) => `<label class="check dd-item"><input type="checkbox" data-chg="${chg}" ${attrs} data-v="${esc(v)}" ${sel.includes(v) ? 'checked' : ''}> ${badge ? badge(v) : esc(l)}</label>`).join('')}
+    <div class="dd-foot"><button type="button" class="btn ghost sm" data-act="${act}" ${attrs} data-v="1">Select all</button><button type="button" class="btn ghost sm" data-act="${act}" ${attrs} data-v="0">Clear</button></div></div></details>`;
+}
+const toggleIn = (arr, v, on) => { const a = Array.isArray(arr) ? arr.slice() : (arr ? [arr] : []); const i = a.indexOf(v); if (on && i < 0) a.push(v); if (!on && i >= 0) a.splice(i, 1); return a; };
 function statusMulti(rid, f) {
   const sel = Array.isArray(f.status) ? f.status : (f.status ? [f.status] : []); const all = APP.db.settings.jobStatuses;
   const label = !sel.length ? 'All statuses' : sel.length === 1 ? sel[0] : sel.length === all.length ? 'All statuses' : `${sel.length} statuses`;
@@ -4163,9 +4178,11 @@ function statusMulti(rid, f) {
     <div class="dd-menu" role="group" aria-label="Statuses">${all.map(st => `<label class="check dd-item"><input type="checkbox" data-chg="rstat" data-r="${rid}" data-v="${esc(st)}" ${sel.includes(st) ? 'checked' : ''}> ${statusBadge(st)}</label>`).join('')}
     <div class="dd-foot"><button type="button" class="btn ghost sm" data-act="rstatAll" data-r="${rid}" data-v="1">Select all</button><button type="button" class="btn ghost sm" data-act="rstatAll" data-r="${rid}" data-v="0">Clear</button></div></div></details>`;
 }
+CHG.rclient = el => { const f = VS['rep_' + el.dataset.r]; f.client = toggleIn(f.client, el.dataset.v, el.checked); VS['rv_' + el.dataset.r].page = 1; VS.dd = 'rc_' + el.dataset.r; rerender(); };
+ACT.rclientAll = el => { const f = VS['rep_' + el.dataset.r]; f.client = el.dataset.v === '1' ? clientList().slice() : []; VS['rv_' + el.dataset.r].page = 1; VS.dd = 'rc_' + el.dataset.r; rerender(); };
 CHG.rstat = el => { const f = VS['rep_' + el.dataset.r]; const cur = Array.isArray(f.status) ? f.status.slice() : (f.status ? [f.status] : []); const v = el.dataset.v; const i = cur.indexOf(v); if (el.checked && i < 0) cur.push(v); if (!el.checked && i >= 0) cur.splice(i, 1); f.status = cur; VS['rv_' + el.dataset.r].page = 1; VS.dd = 'rs_' + el.dataset.r; rerender(); };
 ACT.rstatAll = el => { const f = VS['rep_' + el.dataset.r]; f.status = el.dataset.v === '1' ? APP.db.settings.jobStatuses.slice() : []; VS['rv_' + el.dataset.r].page = 1; VS.dd = 'rs_' + el.dataset.r; rerender(); };
-ACT.repReset = el => { const R = REPORTS.find(x => x.id === el.dataset.r); VS['rep_' + R.id] = Object.assign({ from: '', to: '', type: '', cust: '', ecl: '', sup: '', emp: '', status: [], inv: '', etype: '', client: '', q: '' }, R.defaults ? R.defaults() : {}); VS.dd = ''; rerender(); };
+ACT.repReset = el => { const R = REPORTS.find(x => x.id === el.dataset.r); VS['rep_' + R.id] = Object.assign({ from: '', to: '', type: '', cust: '', ecl: '', sup: '', emp: '', status: [], inv: '', etype: '', client: [], q: '' }, R.defaults ? R.defaults() : {}); VS.dd = ''; rerender(); };
 function repExport(id, fn) { const R = REPORTS.find(x => x.id === id); const { rows, cols, totals } = repData(R, VS['rep_' + id]); const s = VS['rv_' + id]; const tc = cols.map(c => ({ k: c.k, val: r => r[c.k] })); const sorted = s.sort ? sortRows(rows, tc, s.sort, s.dir) : rows; const data = sorted.map(r => cols.map(c => repRaw(c, r[c.k]))); if (totals) data.push(totals.map((v, i) => i === 0 ? 'Total' : repRaw(cols[i], v))); fn(R.id + '_' + todayISO(), cols.map(c => c.label + (c.t === 'money' ? ` (${APP.db.settings.currency})` : '')), data); }
 ACT.repCSV = el => repExport(el.dataset.r, exportCSV);
 ACT.repXLS = el => repExport(el.dataset.r, exportXLS);
