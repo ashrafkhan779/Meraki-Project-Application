@@ -607,7 +607,7 @@ const PERMS = [
   ['master_inhouse', 'Master · Employees · in-house', 'Master data tabs'], ['master_outsourced', 'Master · Employees · outsourced', 'Master data tabs'],
   ['report_register', 'Report · Job register', 'Reports'], ['report_status', 'Report · Job status', 'Reports'], ['report_pva', 'Report · Planned vs actual cost', 'Reports'], ['report_gp', 'Report · Job-wise GP', 'Reports'],
   ['report_customer', 'Report · Customer-wise profitability', 'Reports'], ['report_endclient', 'Report · End-client-wise profitability', 'Reports'], ['report_supplier', 'Report · Supplier-wise cost', 'Reports'],
-  ['report_manpower', 'Report · Manpower utilisation', 'Reports'], ['report_jobmanpower', 'Report · Job-wise manpower utilisation', 'Reports'], ['report_jobcost', 'Report · Job-wise material & manpower cost', 'Reports'], ['report_allocation', 'Report · Employee allocation', 'Reports'], ['report_materials', 'Report · Material cost', 'Reports'], ['report_misc', 'Report · Miscellaneous expenses', 'Reports'],
+  ['report_manpower', 'Report · Manpower utilisation', 'Reports'], ['report_jobmanpower', 'Report · Job-wise manpower utilisation', 'Reports'], ['report_jobcost', 'Report · Job-wise material & manpower cost', 'Reports'], ['report_jobmat', 'Report · Job-wise material cost', 'Reports'], ['report_allocation', 'Report · Employee allocation', 'Reports'], ['report_materials', 'Report · Material cost', 'Reports'], ['report_misc', 'Report · Miscellaneous expenses', 'Reports'],
   ['report_receivables', 'Report · Invoice & receivables', 'Reports'], ['report_closed', 'Report · Closed jobs', 'Reports'], ['report_monthly', 'Report · Monthly financial summary', 'Reports'],
   ['set_general', 'Settings · Company & finance', 'Settings tabs'], ['set_numbering', 'Settings · Job numbering', 'Settings tabs'], ['set_lists', 'Settings · Statuses & categories', 'Settings tabs'], ['set_calendar', 'Settings · Working calendar', 'Settings tabs'],
   ['set_prefs', 'Settings · Notifications, files & export', 'Settings tabs'], ['set_users', 'Settings · Users', 'Settings tabs'], ['set_roles', 'Settings · Roles & permissions', 'Settings tabs'], ['set_audit', 'Settings · Audit log', 'Settings tabs'],
@@ -724,6 +724,10 @@ const clientOf = e => e && e.type === 'inhouse' ? (e.assignedClient || clientLis
    Items saved before stores existed carry their whole stock in the first (receiving) store. */
 const stores = () => { const s = APP.db?.settings?.stores; return Array.isArray(s) && s.length ? s : ((typeof DEFAULT_SETTINGS !== 'undefined' && DEFAULT_SETTINGS.stores) || ['Main Store', 'AGPS Store']); };
 const mainStore = () => stores()[0];
+/* store access per role: role.stores = [] or missing → every store; otherwise only the listed ones */
+function canStore(st) { const r = roleOf(APP.user); if (!r) return false; const a = Array.isArray(r.stores) ? r.stores.filter(x => stores().includes(x)) : []; return !a.length || a.includes(st); }
+const myStores = () => stores().filter(canStore);
+const needStore = st => { if (!canStore(st)) deny(`Your role has no access to ${st}.`); };
 const stockMap = it => (it.stock && typeof it.stock === 'object' && !Array.isArray(it.stock)) ? it.stock : { [stores().includes(it.store) ? it.store : mainStore()]: { qty: num(it.qtyOnHand), avgCost: num(it.avgCost) } };
 const stockAt = (it, s) => { const x = stockMap(it)[s]; return { qty: num(x?.qty), avgCost: num(x?.avgCost) }; };
 function syncStock(it) { it.stock = stockMap(it); let q = 0, v = 0; for (const s of Object.values(it.stock)) { q += num(s.qty); v += num(s.qty) * num(s.avgCost); } it.qtyOnHand = r2(q); if (q > 0) it.avgCost = Math.round(v / q * 10000) / 10000; return it; }
@@ -1099,7 +1103,7 @@ const API = {
     need('manageMaterials'); const job = get('jobs', d.jobId); needJobAccess(job); needUnlocked(job, reason); once(token);
     const e = {}; vReq(d, 'itemId', 'Store item', e); vNum(d, 'qty', 'Quantity', { min: 0, req: true }, e); vDate(d, 'transferDate', 'Transfer date', true, e);
     vReq(d, 'ref', 'Transfer reference', e); vReq(d, 'issuedBy', 'Issued by', e); vReq(d, 'receivedBy', 'Received by', e);
-    const item = get('inventoryItems', d.itemId); const store = stores().includes(d.store) ? d.store : mainStore();
+    const item = get('inventoryItems', d.itemId); const store = stores().includes(d.store) ? d.store : mainStore(); needStore(store);
     if (item && d.qty > stockAt(item, store).qty) e.qty = `Only ${fmtN(stockAt(item, store).qty, 2)} ${item.uom} on hand in ${store}`;
     if (d.qty === 0) e.qty = 'Quantity must be greater than 0';
     if (d.ref && APP.db.inventoryTransfers.some(t => t.ref.toLowerCase() === d.ref.trim().toLowerCase() && t.status === 'Posted')) e.ref = 'This transfer reference is already posted — it cannot be charged twice';
@@ -1122,7 +1126,7 @@ const API = {
   postTransferBatch(head, items, reason, token) {
     need('manageMaterials'); const job = get('jobs', head.jobId); needJobAccess(job); needUnlocked(job, reason); once(token);
     const e = {}; const h = { ...head }; vDate(h, 'transferDate', 'Transfer date', true, e); vReq(h, 'ref', 'Transfer reference', e); vReq(h, 'issuedBy', 'Issued by', e); vReq(h, 'receivedBy', 'Received by', e);
-    const store = stores().includes(h.store) ? h.store : mainStore(); const manual = h.costSource === 'manual';
+    const store = stores().includes(h.store) ? h.store : mainStore(); needStore(store); const manual = h.costSource === 'manual';
     if (manual && !can('editFinancials')) e.costSource = 'Manual unit cost requires “Edit financial data”';
     const base = (h.ref || '').trim(); const posted = APP.db.inventoryTransfers.filter(t => t.status === 'Posted');
     if (base && posted.some(t => (t.batchRef || '').toLowerCase() === base.toLowerCase() || t.ref.toLowerCase() === base.toLowerCase())) e.ref = 'This transfer reference is already posted — it cannot be charged twice';
@@ -1157,7 +1161,7 @@ const API = {
   },
   /* GRN: one goods receipt (supplier, date, GRN #, LPO #, invoice ref) with many store items — each item's on-hand qty and weighted-average cost are updated together */
   receiveGRN(head, items, token) {
-    need('manageStores'); if (!can('fld_storeCost')) deny('Receiving stock at cost needs the “Store item unit cost” field permission.'); once(token);
+    need('manageStores'); if (!can('fld_storeCost')) deny('Receiving stock at cost needs the “Store item unit cost” field permission.'); needStore(mainStore()); once(token);
     const e = {}; const h = { ...head }; vDate(h, 'receiptDate', 'Date received', true, e); if (h.supplierId && !get('suppliers', h.supplierId)) e.supplierId = 'Unknown supplier';
     const grn = (h.grnNo || '').trim(); if (!grn) e.grnNo = 'GRN # required';
     else if (APP.db.stockReceipts.some(r => !r.archived && (r.grnNo || '').trim().toLowerCase() === grn.toLowerCase())) e.grnNo = 'This GRN # is already received';
@@ -1176,7 +1180,7 @@ const API = {
   moveStock(head, items, token) {
     need('manageStores'); once(token);
     const e = {}; const h = { ...head }; vDate(h, 'receiptDate', 'Transfer date', true, e);
-    const S = stores(); if (!S.includes(h.fromStore)) e.fromStore = 'Choose the issuing store'; if (!S.includes(h.toStore)) e.toStore = 'Choose the receiving store'; if (h.fromStore && h.fromStore === h.toStore) e.toStore = 'Must differ from the issuing store';
+    const S = stores(); if (!S.includes(h.fromStore)) e.fromStore = 'Choose the issuing store'; else if (!canStore(h.fromStore)) e.fromStore = `No access to ${h.fromStore}`; if (!S.includes(h.toStore)) e.toStore = 'Choose the receiving store'; else if (!canStore(h.toStore)) e.toStore = `No access to ${h.toStore}`; if (h.fromStore && h.fromStore === h.toStore) e.toStore = 'Must differ from the issuing store';
     const ref = (h.ref || '').trim(); if (!ref) e.ref = 'Reference required'; else if (APP.db.stockReceipts.some(r => !r.archived && r.kind === 'move' && (r.ref || '').toLowerCase() === ref.toLowerCase())) e.ref = 'This transfer reference is already used';
     const rows = (items || []).filter(it => it.itemId || isNum(it.qty));
     if (!rows.length) e.items = 'Add at least one store item';
@@ -1374,11 +1378,11 @@ const API = {
     if (!d.jobTypes || !d.jobTypes.length) invalid('Select at least one job type the role can access.');
     return tx(() => {
       if (d.id) {
-        const r = get('roles', d.id); const b = clone(r); Object.assign(r, { name: d.name.trim(), permissions: d.permissions, jobTypes: d.jobTypes }); stampUpd(r);
+        const r = get('roles', d.id); const b = clone(r); Object.assign(r, { name: d.name.trim(), permissions: d.permissions, jobTypes: d.jobTypes, stores: (d.stores || []).filter(x => stores().includes(x)) }); stampUpd(r);
         if (!APP.db.users.some(u => u.active && roleHas(roleOf(u), 'manageUsers'))) invalid('This change would leave no active user able to manage users.');
         audit('update', 'roles', r.id, b, r, d.reason); return r;
       }
-      const r = { id: uid('role'), name: d.name.trim(), system: false, jobTypes: d.jobTypes, permissions: d.permissions }; APP.db.roles.push(r); audit('create', 'roles', r.id, null, r); return r;
+      const r = { id: uid('role'), name: d.name.trim(), system: false, jobTypes: d.jobTypes, stores: (d.stores || []).filter(x => stores().includes(x)), permissions: d.permissions }; APP.db.roles.push(r); audit('create', 'roles', r.id, null, r); return r;
     });
   },
   deleteRole(id) { need('manageUsers'); const r = get('roles', id); if (r.system) invalid('Starting roles cannot be deleted.'); if (APP.db.users.some(u => u.roleId === id)) invalid('Role is assigned to users.'); return tx(() => { APP.db.roles = APP.db.roles.filter(x => x.id !== id); audit('delete', 'roles', id, r, null); }); },
@@ -3213,7 +3217,8 @@ ACT.delLine = async el => {
 };
 ACT.addTransfer = el => {
   const job = get('jobs', el.dataset.job); const items = live('inventoryItems').filter(i => i.status !== 'Inactive').sort(by('sku', 1)); const token = uid('tok');
-  const S = stores(); const cur = esc(APP.db.settings.currency); const fin = can('viewFinancials');
+  const S = myStores(); const cur = esc(APP.db.settings.currency); const fin = can('viewFinancials');
+  if (!S.length) { showErr(new AppError('Your role has no access to any store.', 'forbidden')); return; }
   const sugg = `ST-${todayISO().slice(0, 4)}-${String(new Set(APP.db.inventoryTransfers.map(t => t.batchRef || t.ref)).size + 1).padStart(4, '0')}`;
   const head = [
     { k: 'store', label: 'Issuing store', type: 'select', req: true, span: 4, options: S.map(s => [s, s]), hint: 'Stock and cost are taken from this store' },
@@ -3224,7 +3229,7 @@ ACT.addTransfer = el => {
     { k: 'comments', label: 'Comments', type: 'textarea', rows: 2, span: 12 }, ...reasonField(job),
   ];
   const rowHTML = () => `<tr class="pi-row"><td>${itemPickerHTML()}<div class="small faint pi-onhand" style="margin-top:3px"></div></td><td><input type="number" name="qty" step="any" min="0" inputmode="decimal" placeholder="0"></td><td class="pi-uom muted">—</td><td><input type="number" name="unitCost" step="any" min="0" inputmode="decimal" placeholder="avg" disabled></td><td class="r pi-total mono">0.00</td><td class="r pi-after mono small muted">—</td><td class="row-actions"><button type="button" class="icon-btn danger" data-pi="del" aria-label="Remove item">${ic('trash', 'sm')}</button></td></tr>`;
-  const body = `<form novalidate>${formGrid(head, { transferDate: todayISO(), ref: sugg, costSource: 'weighted_average', issuedBy: 'Storekeeper', store: mainStore() })}
+  const body = `<form novalidate>${formGrid(head, { transferDate: todayISO(), ref: sugg, costSource: 'weighted_average', issuedBy: 'Storekeeper', store: canStore(mainStore()) ? mainStore() : S[0] })}
     <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--rule)"><h3 style="margin:0 0 8px">Items issued <span class="small muted" style="font-weight:400">· all items on this transfer note</span></h3>
     <div class="tbl-wrap" style="max-height:none"><table class="dt pi-table"><thead><tr><th style="width:36%">Store item</th><th style="width:12%">Qty</th><th style="width:8%">Unit</th><th style="width:14%">Unit cost (${cur})</th><th class="r" style="width:13%">Total</th><th class="r" style="width:12%">Left in store</th><th></th></tr></thead>
     <tbody id="piRows">${rowHTML()}${rowHTML()}</tbody>
@@ -3237,7 +3242,7 @@ ACT.addTransfer = el => {
       const form = $('form', el); const rowsEl = $('#piRows', el);
       const rows = () => $$('tr.pi-row', rowsEl).map(tr => ({ tr, itemId: tr.querySelector('[name=itemId]').value, qty: tr.querySelector('[name=qty]').value, unitCost: tr.querySelector('[name=unitCost]').value }));
       const recalc = () => {
-        const h = readForm(form, head); const st = S.includes(h.store) ? h.store : mainStore(); const manual = h.costSource === 'manual'; let g = 0, n = 0; const used = {};
+        const h = readForm(form, head); const st = S.includes(h.store) ? h.store : S[0]; const manual = h.costSource === 'manual'; let g = 0, n = 0; const used = {};
         rows().forEach(r => {
           const it = get('inventoryItems', r.itemId); const q = num(r.qty); const stk = it ? stockAt(it, st) : { qty: 0, avgCost: 0 };
           const ucEl = r.tr.querySelector('[name=unitCost]'); ucEl.disabled = !manual; if (!manual) ucEl.value = it ? (fin ? String(stk.avgCost) : '') : ''; ucEl.placeholder = manual ? '0.00' : (it && !fin ? '•••' : 'avg');
@@ -3587,7 +3592,7 @@ ACT.mView = el => {
   const jobs = link ? APP.db.jobs.filter(j => j[link] === rec.id && !j.archived && canType(j.type)) : M.table === 'employees' ? APP.db.jobs.filter(j => !j.archived && canType(j.type) && (j.projectEngineerId === rec.id || j.serviceEngineerId === rec.id || L(j.id, 'plannedManpower').some(l => l.employeeId === rec.id) || L(j.id, 'actualManpower').some(l => l.employeeId === rec.id))) : M.table === 'suppliers' ? APP.db.jobs.filter(j => !j.archived && canType(j.type) && ['plannedMaterials', 'actualMaterials', 'actualMisc', 'actualManpower'].some(t => L(j.id, t).some(l => l.supplierId === rec.id))) : [];
   const show = (f) => { let v = rec[f.k]; if (f.type === 'select') v = (f.options.find(o => (Array.isArray(o) ? o[0] : o) === v) || [v, v]); if (Array.isArray(v)) v = v[1]; if (f.type === 'multi') v = (rec[f.k] || []).map(id => nameOf('customers', id)).join(', '); if (f.type === 'date') v = fmtDate(v); if (['phone', 'email'].includes(f.k) && M.table === 'employees' && !contactOK()) v = 'restricted'; if (['contactPerson', 'phone', 'email'].includes(f.k) && ['customers', 'endClients', 'suppliers'].includes(M.table) && !partyOK()) v = 'restricted'; if (['paymentTerms', 'creditLimit'].includes(f.k) && !termsOK()) v = '•••'; return v == null || v === '' ? '—' : esc(v); };
   modal({ title: esc(rec.name), size: 'wide', body: `<div class="form-grid">${fields.filter(f => !['html', 'section'].includes(f.type)).map(f => `<div class="field s${f.span || 6}"><span>${esc(f.label)}</span><div>${show(f)}</div></div>`).join('')}</div>
-    ${M.table === 'inventoryItems' ? (() => { const sm = stockMap(rec); const rc = APP.db.stockReceipts.filter(r => r.itemId === rec.id && !r.archived).sort(by('receiptDate', -1)); return `<h3 style="margin:18px 0 8px">Stock by store</h3><div class="tbl-wrap"><table class="dt"><thead><tr><th>Store</th><th class="r">On hand</th><th class="r">Avg. cost</th><th class="r">Value</th></tr></thead><tbody>${stores().map(st => `<tr><td>${esc(st)}</td><td class="r">${fmtN(num(sm[st]?.qty), 2)} <span class="faint">${esc(rec.uom)}</span></td><td class="r">${can('fld_storeCost') ? fmtN(num(sm[st]?.avgCost), 4) : '•••'}</td><td class="r">${can('fld_storeCost') ? fmtN(r2(num(sm[st]?.qty) * num(sm[st]?.avgCost))) : '•••'}</td></tr>`).join('')}<tr style="font-weight:700"><td>Total</td><td class="r">${fmtN(rec.qtyOnHand, 2)} <span class="faint">${esc(rec.uom)}</span></td><td class="r">${can('fld_storeCost') ? fmtN(rec.avgCost, 4) : '•••'}</td><td class="r">${can('fld_storeCost') ? fmtN(r2(num(rec.qtyOnHand) * num(rec.avgCost))) : '•••'}</td></tr></tbody></table></div><h3 style="margin:18px 0 8px">Goods receipts &amp; stock transfers (${rc.length})</h3>${rc.length ? `<div class="tbl-wrap" style="max-height:260px"><table class="dt"><thead><tr><th>Date</th><th>Type</th><th>GRN # / ref.</th><th>LPO #</th><th>Supplier / stores</th><th>Invoice / DN</th><th class="r">Qty</th><th class="r">Unit cost</th><th class="r">Value</th></tr></thead><tbody>${rc.map(r => `<tr><td class="nowrap">${fmtDate(r.receiptDate)}</td><td>${r.kind === 'move' ? 'Stock transfer' : 'GRN'}</td><td class="mono">${esc(r.kind === 'move' ? r.ref : (r.grnNo || r.ref || '—'))}</td><td class="mono">${esc(r.lpoNo || '—')}</td><td>${r.kind === 'move' ? `${esc(r.fromStore)} → ${esc(r.toStore)}` : `${esc(nameOf('suppliers', r.supplierId) || '—')}<div class="small faint">→ ${esc(r.store || mainStore())}</div>`}</td><td>${r.kind === 'move' ? '—' : esc(r.ref || '—')}</td><td class="r">${fmtN(r.qty, 2)}</td><td class="r">${can('fld_storeCost') ? fmtN(r.unitCost, 4) : '•••'}</td><td class="r">${can('fld_storeCost') ? fmtN(r2(num(r.qty) * num(r.unitCost))) : '•••'}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted small">No receipts or transfers yet — use New GRN in the Stores tab.</p>'}`; })() : ''}
+    ${M.table === 'inventoryItems' ? (() => { const sm = stockMap(rec); const rc = APP.db.stockReceipts.filter(r => r.itemId === rec.id && !r.archived).sort(by('receiptDate', -1)); return `<h3 style="margin:18px 0 8px">Stock by store</h3><div class="tbl-wrap"><table class="dt"><thead><tr><th>Store</th><th class="r">On hand</th><th class="r">Avg. cost</th><th class="r">Value</th></tr></thead><tbody>${myStores().map(st => `<tr><td>${esc(st)}</td><td class="r">${fmtN(num(sm[st]?.qty), 2)} <span class="faint">${esc(rec.uom)}</span></td><td class="r">${can('fld_storeCost') ? fmtN(num(sm[st]?.avgCost), 4) : '•••'}</td><td class="r">${can('fld_storeCost') ? fmtN(r2(num(sm[st]?.qty) * num(sm[st]?.avgCost))) : '•••'}</td></tr>`).join('')}<tr style="font-weight:700"><td>Total</td><td class="r">${fmtN(rec.qtyOnHand, 2)} <span class="faint">${esc(rec.uom)}</span></td><td class="r">${can('fld_storeCost') ? fmtN(rec.avgCost, 4) : '•••'}</td><td class="r">${can('fld_storeCost') ? fmtN(r2(num(rec.qtyOnHand) * num(rec.avgCost))) : '•••'}</td></tr></tbody></table></div><h3 style="margin:18px 0 8px">Goods receipts &amp; stock transfers (${rc.length})</h3>${rc.length ? `<div class="tbl-wrap" style="max-height:260px"><table class="dt"><thead><tr><th>Date</th><th>Type</th><th>GRN # / ref.</th><th>LPO #</th><th>Supplier / stores</th><th>Invoice / DN</th><th class="r">Qty</th><th class="r">Unit cost</th><th class="r">Value</th></tr></thead><tbody>${rc.map(r => `<tr><td class="nowrap">${fmtDate(r.receiptDate)}</td><td>${r.kind === 'move' ? 'Stock transfer' : 'GRN'}</td><td class="mono">${esc(r.kind === 'move' ? r.ref : (r.grnNo || r.ref || '—'))}</td><td class="mono">${esc(r.lpoNo || '—')}</td><td>${r.kind === 'move' ? `${esc(r.fromStore)} → ${esc(r.toStore)}` : `${esc(nameOf('suppliers', r.supplierId) || '—')}<div class="small faint">→ ${esc(r.store || mainStore())}</div>`}</td><td>${r.kind === 'move' ? '—' : esc(r.ref || '—')}</td><td class="r">${fmtN(r.qty, 2)}</td><td class="r">${can('fld_storeCost') ? fmtN(r.unitCost, 4) : '•••'}</td><td class="r">${can('fld_storeCost') ? fmtN(r2(num(r.qty) * num(r.unitCost))) : '•••'}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted small">No receipts or transfers yet — use New GRN in the Stores tab.</p>'}`; })() : ''}
     <h3 style="margin:18px 0 8px">Linked jobs (${jobs.length})</h3>${jobs.length ? `<div>${jobs.slice(0, 40).map(j => `<a class="jobno" style="margin-right:10px" href="#/job/${j.id}" data-close>${esc(j.jobNo)}</a>`).join('')}</div>` : '<p class="muted small">None</p>'}
     <p class="small faint" style="margin-top:14px">Created ${fmtDT(rec.createdAt)} · updated ${fmtDT(rec.updatedAt)} by ${esc(nameOf('users', rec.updatedBy) || nameOf('users', rec.createdBy) || '—')}</p>` });
 };
@@ -3673,25 +3678,26 @@ const STORE_TABS = [['items', 'Items & stock'], ['moves', 'Movements']];
 VIEWS.stores = (root, r) => {
   const tab = STORE_TABS.find(t => t[0] === r.parts[1]) ? r.parts[1] : 'items';
   setCrumbs([['Stores', '#/stores'], [STORE_TABS.find(t => t[0] === tab)[1], '#/stores/' + tab]]);
-  const ms = can('manageStores'), sc = can('fld_storeCost'); const S = stores();
+  const ms = can('manageStores'), sc = can('fld_storeCost'); const S = myStores();
+  if (!S.length) { root.innerHTML = `<div class="page-head"><div class="t"><h1>Stores</h1></div></div><div class="card empty">${ic('lock')}<b>No store is assigned to your role</b>Ask an administrator to tick a store for your role in Settings → Roles &amp; permissions.</div>`; return; }
   const s = vs('stores', { q: '', store: '', status: 'Active', sort: 'sku', dir: 'asc', page: 1, size: 25, mq: '', mstore: '', mkind: '', mpage: 1, msize: 50 });
   const counts = Object.fromEntries(S.map(st => [st, live('inventoryItems').filter(i => (i.status || 'Active') === 'Active' && stockAt(i, st).qty > 0).length]));
   root.innerHTML = `
-  <div class="page-head"><div class="t"><h1>Stores</h1><p>${S.map(st => `<b>${esc(st)}</b> · ${counts[st]} item${counts[st] === 1 ? '' : 's'} in stock`).join(' &nbsp;·&nbsp; ')}. GRNs are received into <b>${esc(S[0])}</b>; use Stock transfer to move stock between stores.</p></div>
-    <div class="actions">${(can('exportReports') || can('manageStores')) && tab === 'items' ? `<button class="btn" data-act="stExport" title="Exports the rows currently shown (search, store and status filters applied)">${ic('download', 'sm')}Export CSV</button>` : ''}${ms ? `<button class="btn" data-act="stMove">${ic('truck', 'sm')}Stock transfer</button>` : ''}${ms && sc ? `<button class="btn primary" data-act="newGRN">${ic('package', 'sm')}New GRN</button>` : ''}${ms ? `<button class="btn" data-act="mEdit" data-sec="items">${ic('plus', 'sm')}New store item</button>` : ''}</div></div>
+  <div class="page-head"><div class="t"><h1>Stores</h1><p>${S.map(st => `<b>${esc(st)}</b> · ${counts[st]} item${counts[st] === 1 ? '' : 's'} in stock`).join(' &nbsp;·&nbsp; ')}. GRNs are received into <b>${esc(mainStore())}</b>; use Stock transfer to move stock between stores.${S.length < stores().length ? ` <span class="faint">Your role sees ${S.length} of ${stores().length} stores.</span>` : ''}</p></div>
+    <div class="actions">${(can('exportReports') || can('manageStores')) && tab === 'items' ? `<button class="btn" data-act="stExport" title="Exports the rows currently shown (search, store and status filters applied)">${ic('download', 'sm')}Export CSV</button>` : ''}${ms && S.length > 1 ? `<button class="btn" data-act="stMove">${ic('truck', 'sm')}Stock transfer</button>` : ''}${ms && sc && canStore(mainStore()) ? `<button class="btn primary" data-act="newGRN">${ic('package', 'sm')}New GRN</button>` : ''}${ms ? `<button class="btn" data-act="mEdit" data-sec="items">${ic('plus', 'sm')}New store item</button>` : ''}</div></div>
   <nav class="tabs" role="tablist">${STORE_TABS.map(([k, l]) => `<a role="tab" href="#/stores/${k}" aria-selected="${k === tab}">${ic(k === 'items' ? 'package' : 'clipboard', 'sm')}${l}</a>`).join('')}</nav>
   <div id="stBody"></div>`;
   const body = $('#stBody', root);
   if (tab === 'items') storeItems(body, s, S, ms, sc); else storeMoves(body, s, S, sc);
 };
-function storeItemRows(s) { const q = (s.q || '').toLowerCase(); return live('inventoryItems').filter(x => (!s.status || (x.status || 'Active') === s.status) && (!s.store || stockAt(x, s.store).qty > 0) && (!q || JSON.stringify([x.name, x.sku, x.category, x.group, x.subGroup]).toLowerCase().includes(q))); }
+function storeItemRows(s) { const q = (s.q || '').toLowerCase(); const restricted = myStores().length < stores().length; return live('inventoryItems').filter(x => (!restricted || myStores().some(st => stockAt(x, st).qty > 0) || (!x.stock || !Object.values(stockMap(x)).some(v => num(v.qty) > 0))) && (!s.status || (x.status || 'Active') === s.status) && (!s.store || stockAt(x, s.store).qty > 0) && (!q || JSON.stringify([x.name, x.sku, x.category, x.group, x.subGroup]).toLowerCase().includes(q))); }
 function storeItems(root, s, S, ms, sc) {
   let rows = storeItemRows(s);
   const cols = [
     { k: 'sku', label: 'SKU', fmt: r => `<span class="mono">${esc(r.sku)}</span>` },
     { k: 'name', label: 'Item', fmt: r => `<b style="font-weight:600">${esc(r.name)}</b><div class="small faint">${[r.group, r.subGroup].filter(Boolean).map(esc).join(' › ') || esc(r.category || '')}</div>` },
     ...S.map(st => ({ k: 'st_' + st, label: st, r: 1, val: r => stockAt(r, st).qty, fmt: r => { const x = stockAt(r, st); return x.qty > 0 ? `${fmtN(x.qty, 2)} <span class="faint">${esc(r.uom)}</span>${sc ? `<div class="small faint">@ ${fmtN(x.avgCost, 4)}</div>` : ''}` : '<span class="faint">·</span>'; } })),
-    { k: 'qtyOnHand', label: 'Total on hand', r: 1, fmt: r => `<b>${fmtN(r.qtyOnHand, 2)}</b> <span class="faint">${esc(r.uom)}</span>` },
+    { k: 'qtyOnHand', label: S.length < stores().length ? 'On hand · your stores' : 'Total on hand', r: 1, val: r => r2(sum(S, st => stockAt(r, st).qty)), fmt: r => `<b>${fmtN(r2(sum(S, st => stockAt(r, st).qty)), 2)}</b> <span class="faint">${esc(r.uom)}</span>` },
     { k: 'avgCost', label: 'Weighted avg. cost', r: 1, fmt: r => sc ? fmtN(r.avgCost, 4) : '<span class="faint">•••</span>', val: r => sc ? r.avgCost : 0 },
     { k: 'value', label: 'Stock value', r: 1, val: r => sc ? num(r.qtyOnHand) * num(r.avgCost) : 0, fmt: r => sc ? fmtN(r2(num(r.qtyOnHand) * num(r.avgCost))) : '<span class="faint">•••</span>' },
     { k: 'status', label: 'Status', fmt: x => `<span class="badge ${(x.status || 'Active') === 'Active' ? 'b-ok' : ''}">${esc(x.status || 'Active')}</span>` },
@@ -3707,9 +3713,9 @@ function storeItems(root, s, S, ms, sc) {
 }
 function storeMoves(root, s, S, sc) {
   const q = s.mq.toLowerCase();
-  const rc = APP.db.stockReceipts.filter(r => !r.archived).map(r => ({ id: r.id, date: r.receiptDate, kind: r.kind === 'move' ? 'Stock transfer' : 'GRN', ref: r.kind === 'move' ? r.ref : (r.grnNo || r.ref || ''), sub: r.kind === 'move' ? '' : [r.lpoNo ? 'LPO ' + r.lpoNo : '', r.ref && r.grnNo ? r.ref : ''].filter(Boolean).join(' · '), itemId: r.itemId, from: r.kind === 'move' ? r.fromStore : (nameOf('suppliers', r.supplierId) || 'Supplier'), to: r.kind === 'move' ? r.toStore : (r.store || S[0]), qty: num(r.qty), cost: num(r.unitCost), sign: 1, by: r.createdBy, at: r.createdAt, stores: r.kind === 'move' ? [r.fromStore, r.toStore] : [r.store || S[0]] }));
-  const tr = APP.db.inventoryTransfers.filter(t => !t.archived).map(t => { const j = get('jobs', t.jobId); return { id: t.id, date: t.transferDate, kind: t.status === 'Reversed' ? 'Issue to job · reversed' : 'Issue to job', ref: t.ref, sub: j ? j.jobNo : '', jobId: j?.id, itemId: t.itemId, from: t.store || S[0], to: j ? j.jobNo : 'Job', qty: num(t.qty), cost: num(t.unitCost), sign: t.status === 'Reversed' ? 0 : -1, by: t.createdBy, at: t.createdAt, stores: [t.store || S[0]] }; });
-  let rows = [...rc, ...tr].filter(m => (!s.mstore || m.stores.includes(s.mstore)) && (!s.mkind || m.kind.startsWith(s.mkind)) && (!q || JSON.stringify([m.ref, m.sub, nameOf('inventoryItems', m.itemId), get('inventoryItems', m.itemId)?.sku, m.from, m.to]).toLowerCase().includes(q)))
+  const rc = APP.db.stockReceipts.filter(r => !r.archived).map(r => ({ id: r.id, date: r.receiptDate, kind: r.kind === 'move' ? 'Stock transfer' : 'GRN', ref: r.kind === 'move' ? r.ref : (r.grnNo || r.ref || ''), sub: r.kind === 'move' ? '' : [r.lpoNo ? 'LPO ' + r.lpoNo : '', r.ref && r.grnNo ? r.ref : ''].filter(Boolean).join(' · '), itemId: r.itemId, from: r.kind === 'move' ? r.fromStore : (nameOf('suppliers', r.supplierId) || 'Supplier'), to: r.kind === 'move' ? r.toStore : (r.store || mainStore()), qty: num(r.qty), cost: num(r.unitCost), sign: 1, by: r.createdBy, at: r.createdAt, stores: r.kind === 'move' ? [r.fromStore, r.toStore] : [r.store || mainStore()] }));
+  const tr = APP.db.inventoryTransfers.filter(t => !t.archived).map(t => { const j = get('jobs', t.jobId); return { id: t.id, date: t.transferDate, kind: t.status === 'Reversed' ? 'Issue to job · reversed' : 'Issue to job', ref: t.ref, sub: j ? j.jobNo : '', jobId: j?.id, itemId: t.itemId, from: t.store || mainStore(), to: j ? j.jobNo : 'Job', qty: num(t.qty), cost: num(t.unitCost), sign: t.status === 'Reversed' ? 0 : -1, by: t.createdBy, at: t.createdAt, stores: [t.store || mainStore()] }; });
+  let rows = [...rc, ...tr].filter(m => m.stores.some(canStore) && (!s.mstore || m.stores.includes(s.mstore)) && (!s.mkind || m.kind.startsWith(s.mkind)) && (!q || JSON.stringify([m.ref, m.sub, nameOf('inventoryItems', m.itemId), get('inventoryItems', m.itemId)?.sku, m.from, m.to]).toLowerCase().includes(q)))
     .sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.at || '').localeCompare(a.at || ''));
   const pages = Math.max(1, Math.ceil(rows.length / s.msize)); s.mpage = Math.min(s.mpage, pages);
   const cols = [
@@ -3731,10 +3737,10 @@ function storeMoves(root, s, S, sc) {
 }
 CHG.stf = el => { const s = VS.stores; s[el.dataset.k] = el.value; s.page = 1; s.mpage = 1; rerender(); };
 ACT.stMPage = el => { VS.stores.mpage = +el.dataset.p; rerender(); };
-ACT.stExport = () => { const S = stores(); const s = VS.stores || {}; const cols = [{ k: 'sku' }, { k: 'name' }, ...S.map(st => ({ k: 'st_' + st, val: r => stockAt(r, st).qty })), { k: 'qtyOnHand' }, { k: 'avgCost' }, { k: 'value', val: r => num(r.qtyOnHand) * num(r.avgCost) }]; const rows = sortRows(storeItemRows(s), cols, s.sort, s.dir); const name = ['store-items', s.store ? s.store.replace(/\s+/g, '-').toLowerCase() : '', s.status ? s.status.toLowerCase() : 'all-statuses'].filter(Boolean).join('-'); exportCSV(name, ['SKU', 'Item', 'Group', 'Sub-group', 'Cost category', 'Unit', ...S.flatMap(st => [`${st} qty`, `${st} avg cost`]), 'Total on hand', 'Weighted avg cost', 'Stock value', 'Status'], rows.map(r => [r.sku, r.name, r.group || '', r.subGroup || '', r.category || '', r.uom, ...S.flatMap(st => [stockAt(r, st).qty, can('fld_storeCost') ? stockAt(r, st).avgCost : '']), r.qtyOnHand, can('fld_storeCost') ? r.avgCost : '', can('fld_storeCost') ? r2(num(r.qtyOnHand) * num(r.avgCost)) : '', r.status || 'Active']), { allowed: ['manageStores'] }); toast(`${rows.length} item${rows.length === 1 ? '' : 's'} exported${s.store ? ' · ' + s.store : ''}`); };
+ACT.stExport = () => { const S = myStores(); const s = VS.stores || {}; const cols = [{ k: 'sku' }, { k: 'name' }, ...S.map(st => ({ k: 'st_' + st, val: r => stockAt(r, st).qty })), { k: 'qtyOnHand' }, { k: 'avgCost' }, { k: 'value', val: r => num(r.qtyOnHand) * num(r.avgCost) }]; const rows = sortRows(storeItemRows(s), cols, s.sort, s.dir); const name = ['store-items', s.store ? s.store.replace(/\s+/g, '-').toLowerCase() : '', s.status ? s.status.toLowerCase() : 'all-statuses'].filter(Boolean).join('-'); exportCSV(name, ['SKU', 'Item', 'Group', 'Sub-group', 'Cost category', 'Unit', ...S.flatMap(st => [`${st} qty`, `${st} avg cost`]), 'Total on hand', 'Weighted avg cost', 'Stock value', 'Status'], rows.map(r => [r.sku, r.name, r.group || '', r.subGroup || '', r.category || '', r.uom, ...S.flatMap(st => [stockAt(r, st).qty, can('fld_storeCost') ? stockAt(r, st).avgCost : '']), r.qtyOnHand, can('fld_storeCost') ? r.avgCost : '', can('fld_storeCost') ? r2(num(r.qtyOnHand) * num(r.avgCost)) : '', r.status || 'Active']), { allowed: ['manageStores'] }); toast(`${rows.length} item${rows.length === 1 ? '' : 's'} exported${s.store ? ' · ' + s.store : ''}`); };
 /* Stock transfer between stores — same multi-item layout as GRN */
 ACT.stMove = () => {
-  const S = stores(); const token = uid('tok'); const cur = esc(APP.db.settings.currency);
+  const S = myStores(); const token = uid('tok'); const cur = esc(APP.db.settings.currency);
   const items = live('inventoryItems').filter(i => i.status !== 'Inactive').sort(by('sku', 1));
   const head = [
     { k: 'fromStore', label: 'From store (issuing)', type: 'select', options: S.map(x => [x, x]), req: true, span: 4 },
@@ -3866,6 +3872,12 @@ const REPORTS = [
     rows: f => repJobs(f).filter(j => j.status !== 'Cancelled').map(j => { const x = Calc.job(j); const act = L(j.id, 'actualManpower'); const isOut = l => l.resourceType === 'outsourced' || get('employees', l.employeeId)?.type === 'outsourced';
       return { _id: j.id, jobNo: j.jobNo, zohoSo: j.zohoSo || '', customer: nameOf('customers', j.customerId), endClient: nameOf('endClients', j.endClientId), status: j.status, actualPO: x.actualPO, inCost: r2(sum(act.filter(l => !isOut(l)), Calc.mp)), outCost: r2(sum(act.filter(isOut), Calc.mp)), matCost: x.actualMaterial, miscCost: x.actualMisc, actualCost: x.actualCost, actualGP: x.actualGP, actualGPPct: x.actualGPPct }; }).sort((a, b) => b.actualCost - a.actualCost), total: true,
     cell: (c, row) => ({ actualPO: 'po', inCost: 'in', outCost: 'out', matCost: 'mat', miscCost: 'misc', actualCost: 'tot', actualGP: 'gp', actualGPPct: 'gp' }[c.k] ? `<button class="linkish" data-act="jcDetail" data-job="${row._id}" data-w="${({ actualPO: 'po', inCost: 'in', outCost: 'out', matCost: 'mat', miscCost: 'misc', actualCost: 'tot', actualGP: 'gp', actualGPPct: 'gp' })[c.k]}" title="Show what makes up this amount">${repFmt(c, row[c.k])}</button>` : null),
+  },
+  {
+    id: 'jobmat', name: 'Job-wise material cost', desc: 'Per job: PO value, material cost (purchases + store transfers), miscellaneous cost, total actual cost, GP and GP % — manpower left out of the breakdown. Click any amount to see what makes it up. Dates filter the job opening date.', filters: ['date', 'type', 'cust', 'ecl', 'status'], fin: true,
+    cols: [['jobNo', 'Job no.'], ['zohoSo', 'Zoho SO #'], ['customer', 'Company'], ['endClient', 'End-client'], ['status', 'Status'], ['actualPO', 'PO value', 'money'], ['matCost', 'Material cost', 'money'], ['miscCost', 'Misc. cost', 'money'], ['actualCost', 'Total actual cost', 'money'], ['actualGP', 'GP', 'money'], ['actualGPPct', 'GP %', 'pct']],
+    rows: f => repJobs(f).filter(j => j.status !== 'Cancelled').map(j => { const x = Calc.job(j); return { _id: j.id, jobNo: j.jobNo, zohoSo: j.zohoSo || '', customer: nameOf('customers', j.customerId), endClient: nameOf('endClients', j.endClientId), status: j.status, actualPO: x.actualPO, matCost: x.actualMaterial, miscCost: x.actualMisc, actualCost: x.actualCost, actualGP: x.actualGP, actualGPPct: x.actualGPPct }; }).sort((a, b) => b.matCost - a.matCost), total: true,
+    cell: (c, row) => ({ actualPO: 'po', matCost: 'mat', miscCost: 'misc', actualCost: 'tot', actualGP: 'gp', actualGPPct: 'gp' })[c.k] ? `<button class="linkish" data-act="jcDetail" data-job="${row._id}" data-w="${({ actualPO: 'po', matCost: 'mat', miscCost: 'misc', actualCost: 'tot', actualGP: 'gp', actualGPPct: 'gp' })[c.k]}" title="Show what makes up this amount">${repFmt(c, row[c.k])}</button>` : null,
   },
   {
     id: 'jobmanpower', name: 'Job-wise manpower utilisation', desc: 'Actual manpower hours and cost per job, split in-house / outsourced, against the planned hours. Dates filter the work dates of the manpower lines; jobs without manpower lines in the range are not listed.', filters: ['date', 'type', 'cust', 'ecl', 'status'], dateNote: 'Work date', fin: true,
@@ -4091,7 +4103,7 @@ ACT.jcDetail = el => {
     body = tbl([{ l: 'Line', f: r => r[3] ? `<b>${esc(r[0])}</b>` : esc(r[0]) }, { l: `Amount (${cur})`, r: 1, f: r => r[4] === 'pct' ? `<b>${pct(r[1], 2)}</b>` : r[2] ? `<button class="linkish" data-act="jcDetail" data-job="${job.id}" data-w="${r[2]}">${fmtN(r[1])}</button>` : `<b>${fmtN(r[1])}</b>` }, { l: '% of PO', r: 1, f: r => r[4] === 'pct' || x.actualPO <= 0 ? '' : pct(r[1] / x.actualPO * 100, 1) }], rows)
       + `<p class="small muted" style="margin:10px 0 0">GP = PO value − total actual cost · GP % = GP ÷ PO value × 100. Click an amount for its breakdown.${!x.hasActuals ? ' <b>No actual costs recorded yet.</b>' : ''}</p>`;
   }
-  modal({ title: `${title}<div class="small muted" style="font-weight:400">${esc(job.description || '')} · ${esc(nameOf('customers', job.customerId))}</div>`, size, body, foot: `<button class="btn" type="button" data-act="printModal">${ic('print', 'sm')}Print / PDF</button><a class="btn" href="#/job/${job.id}/financials" data-close>Open job</a><button class="btn primary" data-close type="button">Close</button>` });
+  modal({ title: `${title}<div class="small muted" style="font-weight:400">${esc(job.description || '')} · ${esc(nameOf('customers', job.customerId))}</div>`, size, body, foot: `${can('exportReports') ? `<button class="btn" type="button" data-act="modalXLS" data-name="${esc(title.replace(/<[^>]*>/g, '').replace(/[^\w.-]+/g, '-').toLowerCase())}">${ic('download', 'sm')}Excel</button>` : ''}<button class="btn" type="button" data-act="printModal">${ic('print', 'sm')}Print / PDF</button><a class="btn" href="#/job/${job.id}/financials" data-close>Open job</a><button class="btn primary" data-close type="button">Close</button>` });
 };
 let KB_BOUND = false, KB_DRAG = null;
 function bindKanban() {
@@ -4205,6 +4217,16 @@ ACT.print = () => {
   APP.printAll = true; try { rerender(); } catch (e) { }
   const info = smartPrint(); const restore = () => { if (!APP.printAll) return; APP.printAll = false; try { rerender(); } catch (e) { } };
   window.addEventListener('afterprint', restore, { once: true }); setTimeout(restore, 3000); return info;
+};
+/* Excel download of the open dialog's table(s): header row, body rows and total row as shown */
+ACT.modalXLS = el => {
+  const box = el.closest('.modal'); if (!box) return; const tables = $$('.modal-b table.dt', box); if (!tables.length) { toast('Nothing to export', 'err'); return; }
+  const txt = td => td.innerText.replace(/\s+/g, ' ').trim(); const numish = v => { const n = v.replace(/,/g, ''); return /^-?\d+(\.\d+)?%?$/.test(n) ? (n.endsWith('%') ? parseFloat(n) / 100 : parseFloat(n)) : v; };
+  const rows = []; let headers = null;
+  tables.forEach((t, i) => { const h = [...t.tHead?.rows[0]?.cells || []].map(txt); if (!headers) headers = h; else if (h.join('|') !== headers.join('|')) { rows.push(h); }
+    [...t.tBodies[0]?.rows || []].forEach(tr => { if (tr.cells.length === 1 && tr.cells[0].colSpan > 1) return; rows.push([...tr.cells].map(c => numish(txt(c)))); });
+    [...t.tFoot?.rows || []].forEach(tr => rows.push([...tr.cells].map(c => numish(txt(c))))); });
+  exportXLS((el.dataset.name || 'details').replace(/-+/g, '-'), headers || [], rows);
 };
 /* Print / PDF of the open dialog only (e.g. a cost breakdown from a report) */
 ACT.printModal = el => {
@@ -4320,15 +4342,15 @@ function setRoles(root) {
   root.innerHTML = `<section class="card"><div class="card-h"><h2>Permissions matrix</h2>${mu ? `<button class="btn primary sm" data-act="roleEdit">${ic('plus', 'sm')}New role</button>` : ''}</div>
   <div class="card-b" style="padding:10px 0 0"><p class="small muted" style="margin:0 16px 10px">Every write is re-checked in the data layer (the browser emulates server rules today; in Supabase they become RLS policies and database functions). Field-level rules: financial values need “View financial data”; employee rates need “View employee cost rates”. The <b>Job tabs</b>, <b>Master data tabs</b>, <b>Reports</b>, <b>Settings tabs</b> and <b>Fields</b> groups let you switch individual tabs and columns on or off per role — a role that has never set one inherits its parent tab permission.</p>
   <div class="tbl-wrap" style="max-height:none"><table class="dt perm-table"><thead><tr><th>Permission</th>${R.map(r => `<th class="rot c" title="${esc(r.name)}">${esc(r.name)}${mu ? ` <button class="icon-btn" style="writing-mode:horizontal-tb" data-act="roleEdit" data-id="${r.id}" aria-label="Edit ${esc(r.name)}">${ic('edit', 'sm')}</button>` : ''}</th>`).join('')}</tr></thead>
-  <tbody><tr><td><b>Job types in scope</b></td>${R.map(r => `<td class="c small">${(r.jobTypes || JOB_TYPES).map(t => t.split('/').map(x => x[0]).join('/')).join(' ')}</td>`).join('')}</tr>
+  <tbody><tr><td><b>Job types in scope</b></td>${R.map(r => `<td class="c small">${(r.jobTypes || JOB_TYPES).map(t => t.split('/').map(x => x[0]).join('/')).join(' ')}</td>`).join('')}</tr><tr><td><b>Stores in scope</b></td>${R.map(r => { const a = (r.stores || []).filter(x => stores().includes(x)); return `<td class="c small" title="${esc(a.join(', ') || 'All stores')}">${a.length ? a.map(esc).join('<br>') : '<span class="faint">all</span>'}</td>`; }).join('')}</tr>
   ${groups.map(g => `<tr><td colspan="${R.length + 1}" style="background:#F7F9FD;font-weight:700;font-size:11.5px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)">${g}</td></tr>` + PERMS.filter(p => p[2] === g).map(([k, l]) => `<tr><td>${esc(l)}</td>${R.map(r => `<td class="c">${roleHas(r, k) ? `<span style="color:var(--success)" aria-label="Yes">${ic('check', 'sm')}</span>` : '<span class="faint" aria-label="No">·</span>'}</td>`).join('')}</tr>`).join('')).join('')}</tbody></table></div></div></section>`;
 }
 ACT.roleEdit = el => {
   const r = el.dataset.id ? get('roles', el.dataset.id) : null; const groups = [...new Set(PERMS.map(p => p[2]))];
-  const fields = [{ k: 'name', label: 'Role name', req: true, span: 6 }, { k: 'jobTypes', label: 'Job types this role can access', type: 'multi', options: JOB_TYPES.map(t => [t, t]), span: 6 },
+  const fields = [{ k: 'name', label: 'Role name', req: true, span: 6 }, { k: 'jobTypes', label: 'Job types this role can access', type: 'multi', options: JOB_TYPES.map(t => [t, t]), span: 6 }, { k: 'stores', label: 'Stores this role can access', type: 'multi', options: stores().map(t => [t, t]), span: 12, hint: 'Tick the stores this role may see and work with (GRN, stock transfer, issue to jobs). Leave all unticked for access to every store. GRNs are received into ' + esc(mainStore()) + ', so that store is needed to receive goods.' },
   ...groups.flatMap(g => [{ k: 's_' + g, type: 'section', label: g, hint: ['Job tabs', 'Master data tabs', 'Reports', 'Settings tabs', 'Fields'].includes(g) ? `<button type="button" class="btn ghost sm" data-act="permGroup" data-g="${esc(g)}" data-on="1">Select all</button> <button type="button" class="btn ghost sm" data-act="permGroup" data-g="${esc(g)}" data-on="0">Clear</button>` : '' }, ...PERMS.filter(p => p[2] === g).map(([k, l]) => ({ k: 'p_' + k, label: l.replace(/^(Job|Master|Report|Settings|Field) · /, ''), type: 'checkbox', span: 4 }))])];
-  const vals = r ? { name: r.name, jobTypes: r.jobTypes || JOB_TYPES, ...Object.fromEntries(PERMS.map(([k]) => ['p_' + k, r.permissions[k] === undefined ? roleHas(r, k) : !!r.permissions[k]])) } : { jobTypes: [...JOB_TYPES] };
-  modalForm({ title: r ? `Edit role · ${esc(r.name)}` : 'New custom role', size: 'wide', fields, values: vals, extraFoot: r && !r.system ? `<button class="btn danger" type="button" data-act="roleDel" data-id="${r.id}">Delete role</button>` : '', onSubmit(v) { API.saveRole({ id: r?.id, name: v.name, jobTypes: v.jobTypes, permissions: Object.fromEntries(PERMS.map(([k]) => [k, !!v['p_' + k]])) }); toast('Role saved'); render(); } });
+  const vals = r ? { name: r.name, jobTypes: r.jobTypes || JOB_TYPES, stores: (r.stores || []).filter(x => stores().includes(x)), ...Object.fromEntries(PERMS.map(([k]) => ['p_' + k, r.permissions[k] === undefined ? roleHas(r, k) : !!r.permissions[k]])) } : { jobTypes: [...JOB_TYPES] };
+  modalForm({ title: r ? `Edit role · ${esc(r.name)}` : 'New custom role', size: 'wide', fields, values: vals, extraFoot: r && !r.system ? `<button class="btn danger" type="button" data-act="roleDel" data-id="${r.id}">Delete role</button>` : '', onSubmit(v) { API.saveRole({ id: r?.id, name: v.name, jobTypes: v.jobTypes, stores: v.stores || [], permissions: Object.fromEntries(PERMS.map(([k]) => [k, !!v['p_' + k]])) }); toast('Role saved'); render(); } });
 };
 ACT.roleDel = async el => { const c = await confirmBox({ title: 'Delete role?', message: 'Delete this custom role?', confirm: 'Delete', danger: true }); if (!c.ok) return; try { API.deleteRole(el.dataset.id); MODAL_STACK.forEach(m => m.remove()); MODAL_STACK = []; toast('Role deleted'); render(); } catch (e) { showErr(e); } };
 function setAudit(root) {
