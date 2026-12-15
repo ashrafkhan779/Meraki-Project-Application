@@ -467,6 +467,12 @@ body.print-measure .dt th{white-space:normal}body.print-measure .dt td,body.prin
   </symbol><symbol id="wow-chevron-right" viewBox="0 0 24 24">
     <rect x="3" y="3" width="18" height="18" rx="6" fill="currentColor" stroke="none" style="opacity:var(--wow-icon-fill,0)"/>
     <g fill="none" stroke="currentColor" stroke-linecap="inherit" stroke-linejoin="inherit"><path d="m9 5 7 7-7 7"/></g>
+  </symbol><symbol id="wow-sort-asc" viewBox="0 0 24 24">
+    <rect x="3" y="3" width="18" height="18" rx="6" fill="currentColor" stroke="none" style="opacity:var(--wow-icon-fill,0)"/>
+    <g fill="none" stroke="currentColor" stroke-linecap="inherit" stroke-linejoin="inherit"><path d="M12 19V5"/><path d="M6 11l6-6 6 6"/></g>
+  </symbol><symbol id="wow-sort-desc" viewBox="0 0 24 24">
+    <rect x="3" y="3" width="18" height="18" rx="6" fill="currentColor" stroke="none" style="opacity:var(--wow-icon-fill,0)"/>
+    <g fill="none" stroke="currentColor" stroke-linecap="inherit" stroke-linejoin="inherit"><path d="M12 5v14"/><path d="M6 13l6 6 6-6"/></g>
   </symbol><symbol id="wow-clipboard" viewBox="0 0 24 24">
     <rect x="3" y="3" width="18" height="18" rx="6" fill="currentColor" stroke="none" style="opacity:var(--wow-icon-fill,0)"/>
     <g fill="none" stroke="currentColor" stroke-linecap="inherit" stroke-linejoin="inherit"><path d="M8 4H4v18h16V4h-4M8 2h8v5H8ZM8 12h8M8 17h5"/></g>
@@ -3937,6 +3943,7 @@ const REPORTS = [
   {
     id: 'emphours', name: 'Employee hours · day by day', desc: 'For each employee, every working day in the period: capacity hours, actual hours booked on jobs (with job numbers), rostered hours and utilisation. Capacity counts only working days inside the employment dates, net of leave. Default period: current month to date.', filters: ['date', 'etype', 'client', 'emps'], dateNote: 'From',
     group: { key: 'category', sub: 'employee', order: ['Management', 'Engineer', 'Worker', 'Uncategorised'], unit: ['day', 'days'], subUnit: ['person', 'people'] },
+    sortOpts: [['date', 'Date'], ['actual', 'Actual h'], ['util', 'Utilisation %']], sortDefault: ['date', 'asc'],
     cols: [['category', 'Category'], ['employee', 'Employee'], ['date', 'Date', 'date'], ['day', 'Day'], ['capacity', 'Capacity h', 'num'], ['actual', 'Actual h', 'num'], ['jobs', 'Jobs (hours)'], ['rostered', 'Rostered h', 'num'], ['util', 'Utilisation %', 'pct'], ['note', 'Note']],
     rows: f => {
       const from = f.from || todayISO().slice(0, 8) + '01', to = f.to || todayISO(); const hpd = APP.db.settings.hoursPerDay || 8; const sel = Array.isArray(f.emps) ? f.emps : [];
@@ -4222,7 +4229,7 @@ VIEWS.reports = (root, r) => {
   setCrumbs([['Reports', '#/reports'], [R.name, '#/reports/' + R.id]]);
   const f = vs('rep_' + R.id, Object.assign({ from: '', to: '', type: '', cust: '', ecl: '', sup: '', emp: '', status: '', inv: '', etype: '' }, R.defaults ? R.defaults() : {}));
   const { rows, cols, totals } = repData(R, f);
-  const s = vs('rv_' + R.id, { sort: '', dir: 'desc', page: 1, size: 50 });
+  const s = vs('rv_' + R.id, { sort: R.sortDefault ? R.sortDefault[0] : '', dir: R.sortDefault ? R.sortDefault[1] : 'desc', page: 1, size: 50 });
   const tcols = cols.map(c => ({ k: c.k, label: c.label, r: ['money', 'num', 'int', 'pct'].includes(c.t), val: r => r[c.k], fmt: row => (R.cell && R.cell(c, row, f)) ?? (c.k === 'jobNo' && row._id ? `<a class="jobno" href="#/job/${row._id}">${esc(row.jobNo)}</a>` : c.k === 'status' && STATUS_CLS[row.status] ? statusBadge(row.status) : (c.k.endsWith('Variance') && c.t === 'money') ? varHTML(row[c.k], c.k === 'costVariance') : repFmt(c, row[c.k])) }));
   const sorted = s.sort ? sortRows(rows, tcols, s.sort, s.dir) : rows; const pages = Math.max(1, Math.ceil(sorted.length / s.size)); s.page = Math.min(s.page, pages);
   const fl = R.filters; const sel = (k, list, ph) => `<select aria-label="${ph}" data-chg="rf" data-r="${R.id}" data-k="${k}">${opt(list, f[k], ph)}</select>`;
@@ -4234,6 +4241,7 @@ VIEWS.reports = (root, r) => {
     ${fl.includes('zoho') ? sel('zoho', [...new Set(APP.db.jobs.filter(j => !j.archived && canType(j.type) && j.zohoSo).map(j => j.zohoSo))].sort().map(z => [z, z]), 'All Zoho SO #') : ''}${fl.includes('type') ? sel('type', JOB_TYPES.filter(canType), 'All job types') : ''}${fl.includes('cust') ? sel('cust', custOpts(f.cust), 'All customers') : ''}${fl.includes('ecl') ? sel('ecl', ecOpts(f.ecl), 'All end-clients') : ''}
     ${fl.includes('etype') ? sel('etype', [['inhouse', 'In-house'], ['outsourced', 'Outsourced']], 'In-house + outsourced') : ''}${fl.includes('client') ? multiDD({ id: 'rc_' + R.id, sel: Array.isArray(f.client) ? f.client : (f.client ? [f.client] : []), opts: clientList().map(c => [c, c]), all: 'All clients', unit: 'clients', chg: 'rclient', act: 'rclientAll', data: { r: R.id } }) : ''}${fl.includes('sup') ? sel('sup', supOpts(f.sup), 'All suppliers') : ''}${fl.includes('emp') ? sel('emp', empOpts([f.emp]).map(([v, l]) => [v, l.split(' · ')[0]]), 'All employees') : ''}${fl.includes('emps') ? multiDD({ id: 're_' + R.id, sel: Array.isArray(f.emps) ? f.emps : [], opts: APP.db.employees.filter(e => !e.archived && (!f.etype || e.type === f.etype)).sort(by('name', 1)).map(e => [e.id, `${e.name}${e.type === 'outsourced' ? ' · ' + (nameOf('suppliers', e.supplierId) || 'outsourced') : clientOf(e) ? ' · ' + clientOf(e) : ''}${empLeaveNote(e)}`]), all: 'All employees', unit: 'employees', chg: 'remps', act: 'rempsAll', data: { r: R.id }, search: true }) : ''}
     ${fl.includes('status') ? statusMulti(R.id, f) : ''}${fl.includes('inv') ? sel('inv', R.id === 'receivables' ? ['Unpaid', 'Partially Paid', 'Paid'] : INVOICE_STATUSES, 'Any invoice status') : ''}
+    ${R.sortOpts ? `<span style="display:inline-flex;align-items:center;gap:8px;white-space:nowrap"><span class="lbl">Sort by</span><select aria-label="Sort by" data-chg="rsort" data-r="${R.id}">${opt(R.sortOpts, s.sort)}</select><button class="btn ghost sm" data-act="rsortDir" data-r="${R.id}" title="Toggle ascending / descending" aria-label="Sort direction: ${s.dir === 'asc' ? 'ascending' : 'descending'}">${ic(s.dir === 'asc' ? 'sort-asc' : 'sort-desc', 'sm')}${s.dir === 'asc' ? 'Asc' : 'Desc'}</button></span>` : ''}
     <button class="btn ghost sm" data-act="repReset" data-r="${R.id}">Reset</button><span class="spacer" style="flex:1"></span><span class="small muted">${rows.length} rows · generated ${fmtDT(nowISO())}</span>
   </div>
   ${R.summary && rows.length ? `<div class="card" style="padding:12px 16px;margin-bottom:14px">${R.summary(rows)}</div>` : ''}
@@ -4256,7 +4264,8 @@ function groupedReportTable(R, cols, tcols, rows, totals, s) {
   const dataRows = (list, depth) => list.map(r => `<tr class="tt-sub">${vis.map((c, i) => `<td class="${c.r ? 'r' : ''}" ${i === 0 ? `style="padding-left:${12 + depth * 22}px"` : ''}>${c.fmt(r)}</td>`).join('')}</tr>`).join('');
   const body = names.map(n => { const list = G[n]; const st = subtotal(list); const isOpen = isOpenFn(n);
     let inner = '';
-    if (isOpen && sk) { const S2 = {}; for (const r of list) (S2[r[sk] || 'Other'] ||= []).push(r); const subNames = Object.keys(S2).sort((a, b) => a.localeCompare(b));
+    if (isOpen && sk) { const S2 = {}; for (const r of list) (S2[r[sk] || 'Other'] ||= []).push(r); const si = s.sort ? visCols.findIndex(c => c.k === s.sort) : -1; const numSort = si > 0 && ['money', 'num', 'int', 'pct'].includes(visCols[si].t); const SV = {}; if (numSort) for (const sn in S2) SV[sn] = subtotal(S2[sn])[si];
+      const subNames = Object.keys(S2).sort((a, b) => { if (numSort) { const x = SV[a], y = SV[b]; if (x == null && y != null) return 1; if (y == null && x != null) return -1; if (x !== y) return (x - y) * (s.dir === 'asc' ? 1 : -1); } return a.localeCompare(b); });
       inner = subNames.map(sn => { const key = n + '|' + sn; const sl = S2[sn]; const so = APP.printAll || !!open[key];
         return `<tr class="click tt-row tt-title" data-act="repGroup" data-r="${R.id}" data-g="${esc(key)}" aria-expanded="${so}" tabindex="0"><td style="padding-left:30px"><span style="display:inline-flex;align-items:center;gap:6px">${chev(so)}<span><b style="font-weight:600">${esc(sn)}</b><div class="small faint">${unitTxt(sl.length, R.group.unit)}</div></span></span></td>${cells(subtotal(sl), false)}</tr>` + (so ? dataRows(sl, 2) : ''); }).join('');
       inner = `<tr class="tt-cat" style="display:none"></tr>` + inner; }
@@ -4268,6 +4277,8 @@ function groupedReportTable(R, cols, tcols, rows, totals, s) {
 }
 ACT.repGroup = el => { const o = VS['rg_' + el.dataset.r] ||= {}; o[el.dataset.g] = !o[el.dataset.g]; rerender(); };
 ACT.repGroupAll = el => { const R = REPORTS.find(x => x.id === el.dataset.r); const rows = R.rows(VS['rep_' + R.id] || {}); const names = [...new Set(rows.map(r => r[R.group.key] || 'Other'))]; const subs = R.group.sub ? [...new Set(rows.map(r => (r[R.group.key] || 'Other') + '|' + (r[R.group.sub] || 'Other')))] : []; VS['rg_' + R.id] = el.dataset.v === '1' ? Object.fromEntries([...names, ...subs].map(n => [n, true])) : {}; rerender(); };
+CHG.rsort = el => { const s = VS['rv_' + el.dataset.r]; const R = REPORTS.find(x => x.id === el.dataset.r); const c = repCols(R).find(c => c.k === el.value); s.sort = el.value; s.dir = c && ['money', 'num', 'int', 'pct'].includes(c.t) ? 'desc' : 'asc'; s.page = 1; rerender(); };
+ACT.rsortDir = el => { const s = VS['rv_' + el.dataset.r]; s.dir = s.dir === 'asc' ? 'desc' : 'asc'; s.page = 1; rerender(); };
 CHG.rf = el => { VS['rep_' + el.dataset.r][el.dataset.k] = el.value; VS['rv_' + el.dataset.r].page = 1; rerender(); };
 /* status filter: pick any number of statuses (empty = all) */
 /* generic checkbox dropdown: opts = [[value,label]], sel = array; chg/act handlers receive data-* attributes */
@@ -4294,7 +4305,7 @@ CHG.rclient = el => { const f = VS['rep_' + el.dataset.r]; f.client = toggleIn(f
 ACT.rclientAll = el => { const f = VS['rep_' + el.dataset.r]; f.client = el.dataset.v === '1' ? clientList().slice() : []; VS['rv_' + el.dataset.r].page = 1; VS.dd = 'rc_' + el.dataset.r; rerender(); };
 CHG.rstat = el => { const f = VS['rep_' + el.dataset.r]; const cur = Array.isArray(f.status) ? f.status.slice() : (f.status ? [f.status] : []); const v = el.dataset.v; const i = cur.indexOf(v); if (el.checked && i < 0) cur.push(v); if (!el.checked && i >= 0) cur.splice(i, 1); f.status = cur; VS['rv_' + el.dataset.r].page = 1; VS.dd = 'rs_' + el.dataset.r; rerender(); };
 ACT.rstatAll = el => { const f = VS['rep_' + el.dataset.r]; f.status = el.dataset.v === '1' ? APP.db.settings.jobStatuses.slice() : []; VS['rv_' + el.dataset.r].page = 1; VS.dd = 'rs_' + el.dataset.r; rerender(); };
-ACT.repReset = el => { const R = REPORTS.find(x => x.id === el.dataset.r); VS['rep_' + R.id] = Object.assign({ from: '', to: '', type: '', cust: '', ecl: '', sup: '', emp: '', status: [], inv: '', etype: '', client: [], emps: [], zoho: '', q: '' }, R.defaults ? R.defaults() : {}); VS.dd = ''; rerender(); };
+ACT.repReset = el => { const R = REPORTS.find(x => x.id === el.dataset.r); if (R.sortDefault) Object.assign(VS['rv_' + R.id] ||= {}, { sort: R.sortDefault[0], dir: R.sortDefault[1], page: 1 }); VS['rep_' + R.id] = Object.assign({ from: '', to: '', type: '', cust: '', ecl: '', sup: '', emp: '', status: [], inv: '', etype: '', client: [], emps: [], zoho: '', q: '' }, R.defaults ? R.defaults() : {}); VS.dd = ''; rerender(); };
 function repExport(id, fn) { const R = REPORTS.find(x => x.id === id); const { rows, cols, totals } = repData(R, VS['rep_' + id]); const s = VS['rv_' + id]; const tc = cols.map(c => ({ k: c.k, val: r => r[c.k] })); const sorted = s.sort ? sortRows(rows, tc, s.sort, s.dir) : rows; const data = sorted.map(r => cols.map(c => repRaw(c, r[c.k]))); if (totals) data.push(totals.map((v, i) => i === 0 ? 'Total' : repRaw(cols[i], v))); fn(R.id + '_' + todayISO(), cols.map(c => c.label + (c.t === 'money' ? ` (${APP.db.settings.currency})` : '')), data); }
 ACT.repCSV = el => repExport(el.dataset.r, exportCSV);
 ACT.repXLS = el => repExport(el.dataset.r, exportXLS);
