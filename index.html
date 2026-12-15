@@ -609,7 +609,7 @@ const PERMS = [
   ['master_inhouse', 'Master · Employees · in-house', 'Master data tabs'], ['master_outsourced', 'Master · Employees · outsourced', 'Master data tabs'],
   ['report_register', 'Report · Job register', 'Reports'], ['report_status', 'Report · Job status', 'Reports'], ['report_pva', 'Report · Planned vs actual cost', 'Reports'], ['report_gp', 'Report · Job-wise GP', 'Reports'],
   ['report_customer', 'Report · Customer-wise profitability', 'Reports'], ['report_endclient', 'Report · End-client-wise profitability', 'Reports'], ['report_supplier', 'Report · Supplier-wise cost', 'Reports'],
-  ['report_manpower', 'Report · Manpower utilisation', 'Reports'], ['report_jobmanpower', 'Report · Job-wise manpower utilisation', 'Reports'], ['report_jobcost', 'Report · Job-wise material & manpower cost', 'Reports'], ['report_jobmat', 'Report · Job-wise material cost', 'Reports'], ['report_allocation', 'Report · Employee allocation', 'Reports'], ['report_materials', 'Report · Material cost', 'Reports'], ['report_misc', 'Report · Miscellaneous expenses', 'Reports'],
+  ['report_manpower', 'Report · Manpower utilisation', 'Reports'], ['report_jobmanpower', 'Report · Job-wise manpower utilisation', 'Reports'], ['report_emphours', 'Report · Employee hours · day by day', 'Reports'], ['report_jobcost', 'Report · Job-wise material & manpower cost', 'Reports'], ['report_jobmat', 'Report · Job-wise material cost', 'Reports'], ['report_allocation', 'Report · Employee allocation', 'Reports'], ['report_materials', 'Report · Material cost', 'Reports'], ['report_misc', 'Report · Miscellaneous expenses', 'Reports'],
   ['report_receivables', 'Report · Invoice & receivables', 'Reports'], ['report_closed', 'Report · Closed jobs', 'Reports'], ['report_monthly', 'Report · Monthly financial summary', 'Reports'],
   ['set_general', 'Settings · Company & finance', 'Settings tabs'], ['set_numbering', 'Settings · Job numbering', 'Settings tabs'], ['set_lists', 'Settings · Statuses & categories', 'Settings tabs'], ['set_calendar', 'Settings · Working calendar', 'Settings tabs'],
   ['set_prefs', 'Settings · Notifications, files & export', 'Settings tabs'], ['set_users', 'Settings · Users', 'Settings tabs'], ['set_roles', 'Settings · Roles & permissions', 'Settings tabs'], ['set_audit', 'Settings · Audit log', 'Settings tabs'],
@@ -3935,6 +3935,30 @@ const REPORTS = [
     cell: (c, row, f) => { const w = { actualPO: 'po', matCost: 'mat', miscCost: 'misc', actualCost: 'mm' }[c.k]; return w ? `<button class="linkish" data-act="jcDetail" data-job="${row._id}" data-w="${w}" data-from="${esc(f?.from || '')}" data-to="${esc(f?.to || '')}" title="Show what makes up this amount">${repFmt(c, row[c.k])}</button>` : null; },
   },
   {
+    id: 'emphours', name: 'Employee hours · day by day', desc: 'For each employee, every working day in the period: capacity hours, actual hours booked on jobs (with job numbers), rostered hours and utilisation. Capacity counts only working days inside the employment dates, net of leave. Default period: current month to date.', filters: ['date', 'etype', 'client', 'emps'], dateNote: 'From',
+    group: { key: 'employee', unit: ['day', 'days'] },
+    cols: [['employee', 'Employee'], ['date', 'Date', 'date'], ['day', 'Day'], ['capacity', 'Capacity h', 'num'], ['actual', 'Actual h', 'num'], ['jobs', 'Jobs (hours)'], ['rostered', 'Rostered h', 'num'], ['util', 'Utilisation %', 'pct'], ['note', 'Note']],
+    rows: f => {
+      const from = f.from || todayISO().slice(0, 8) + '01', to = f.to || todayISO(); const hpd = APP.db.settings.hoursPerDay || 8; const sel = Array.isArray(f.emps) ? f.emps : [];
+      const emps = APP.db.employees.filter(e => empInWindow(e, from, to) && (!sel.length || sel.includes(e.id)) && (!f.etype || e.type === f.etype) && (!f.client || !f.client.length || f.client.includes(clientOf(e)))).sort(by('name', 1));
+      // actual hours per employee per day: a line's hours are spread over the working days it covers
+      const perDay = {}; APP.db.actualManpower.forEach(l => { if (l.archived || !l.employeeId || !l.dateFrom) return; const j = get('jobs', l.jobId); if (!j || j.archived) return; const end = l.dateTo && l.dateTo >= l.dateFrom ? l.dateTo : l.dateFrom; if (end < from || l.dateFrom > to) return;
+        let days = []; for (let d = l.dateFrom, i = 0; d <= end && i < 400; d = addDays(d, 1), i++) if (isWorkDay(d)) days.push(d); if (!days.length) for (let d = l.dateFrom, i = 0; d <= end && i < 400; d = addDays(d, 1), i++) days.push(d);
+        const h = Calc.mpHours(l) / days.length; days.forEach(d => { if (d < from || d > to) return; const m = (perDay[l.employeeId] ||= {})[d] ||= {}; m[j.jobNo] = r2((m[j.jobNo] || 0) + h); }); });
+      const out = [];
+      for (const e of emps) { const ehpd = e.type === 'outsourced' ? (num(e.stdHoursPerDay) || hpd) : hpd;
+        for (let d = from; d <= to; d = addDays(d, 1)) {
+          const emp = empActiveOn(e, d), wd = isWorkDay(d), lv = emp && wd && onLeave(e.id, d); const jobs = perDay[e.id]?.[d] || {}; const act = r2(sum(Object.values(jobs), x => x));
+          const ros = emp ? r2(sum(loadOn(e.id, d).concat((idx().asgByEmp[e.id] || []).filter(a => a.status === 'Completed' && a.startDate <= d && a.endDate >= d)), a => hpd * num(a.allocationPct) / 100)) : 0;
+          const cap = emp && wd && !lv ? (e.type === 'outsourced' ? (act > 0 || ros > 0 ? ehpd * capacityOf(e) / 100 : 0) : ehpd * capacityOf(e) / 100) : 0;
+          if (!cap && !act && !ros) continue;
+          const note = !emp ? (empFrom(e) && d < empFrom(e) ? 'before joining' : 'after leaving') : lv ? `on leave (${lv.type || 'leave'})` : !wd ? 'non-working day' : act > cap + 0.01 ? 'over capacity' : act === 0 ? 'no hours booked' : '';
+          out.push({ _id: e.id, employee: e.name + empLeaveNote(e), date: d, day: new Date(d + 'T00:00:00').toLocaleDateString('en-GB', { weekday: 'short' }), capacity: cap, actual: act, jobs: Object.entries(jobs).sort((a, b) => b[1] - a[1]).map(([k, h]) => `${k} (${fmtN(h, 1)} h)`).join(', '), rostered: ros, util: cap ? act / cap * 100 : null, note });
+        } }
+      return out;
+    }, total: true,
+  },
+  {
     id: 'jobmanpower', name: 'Job-wise manpower utilisation', desc: 'Actual manpower hours and cost per job, split in-house / outsourced, against the planned hours. Dates filter the work dates of the manpower lines; jobs without manpower lines in the range are not listed.', filters: ['date', 'zoho', 'type', 'cust', 'ecl', 'status'], dateNote: 'Work date', fin: true,
     cols: [['jobNo', 'Job no.'], ['zohoSo', 'Zoho SO #'], ['customer', 'Company'], ['endClient', 'End-client'], ['status', 'Status'], ['inHours', 'In-house actual h', 'num'], ['inCost', 'In-house actual cost', 'money'], ['outHours', 'Outsourced actual h', 'num'], ['outCost', 'Outsourced actual cost', 'money'], ['totHours', 'Total actual h', 'num'], ['totCost', 'Total actual cost', 'money'], ['planHours', 'Planned h', 'num'], ['utilPct', 'Actual % of planned', 'pct']],
     rows: f => repJobs({ type: f.type, cust: f.cust, ecl: f.ecl, status: f.status }).map(j => {
@@ -3990,7 +4014,7 @@ function repData(R, f) {
   let rows = R.rows(f); const cols = repCols(R);
   const q = (f.q || '').trim().toLowerCase(); if (q) { const terms = q.split(/\s+/); rows = rows.filter(r => { const hay = cols.map(c => c.t === 'date' ? fmtDate(r[c.k]) : String(r[c.k] ?? '')).join(' ').toLowerCase(); return terms.every(t => hay.includes(t)); }); }
   const totals = R.total ? cols.map((c, i) => i === 0 ? 'Total' : ['money', 'num', 'int'].includes(c.t) && !/Pct|pct|Util/.test(c.k) && c.k !== 'completionPct' ? r2(sum(rows, r => num(r[c.k]))) : '') : null;
-  if (totals) cols.forEach((c, i) => { if (c.t === 'pct') { const gp = { plannedGPPct: ['plannedGP', 'plannedPO'], actualGPPct: ['actualGP', 'actualPO'], gpPct: ['actualGP', 'actualPO'], plannedUtil: ['planned', 'capacity'], actualUtil: ['actual', 'capacity'], utilPct: ['totHours', 'planHours'] }[c.k]; if (gp) { const a = sum(rows, r => num(r[gp[0]])), b = sum(rows, r => num(r[gp[1]])); totals[i] = b > 0 ? a / b * 100 : null; } } });
+  if (totals) cols.forEach((c, i) => { if (c.t === 'pct') { const gp = { plannedGPPct: ['plannedGP', 'plannedPO'], actualGPPct: ['actualGP', 'actualPO'], gpPct: ['actualGP', 'actualPO'], plannedUtil: ['planned', 'capacity'], actualUtil: ['actual', 'capacity'], utilPct: ['totHours', 'planHours'], util: ['actual', 'capacity'] }[c.k]; if (gp) { const a = sum(rows, r => num(r[gp[0]])), b = sum(rows, r => num(r[gp[1]])); totals[i] = b > 0 ? a / b * 100 : null; } } });
   return { rows, cols, totals };
 }
 /* =============== Finance — unbilled completed jobs, end-client invoice ageing =============== */
@@ -4208,7 +4232,7 @@ VIEWS.reports = (root, r) => {
     <label class="search" style="margin:0"><span class="sr">Search this report</span>${ic('search', 'sm')}<input type="search" placeholder="Search this report" value="${esc(f.q || '')}" data-chg="rf" data-r="${R.id}" data-k="q" data-focus-key="repq_${R.id}" style="min-width:200px"></label>
     ${fl.includes('date') ? `<span class="lbl">${esc(R.dateNote || 'Opened')}</span><input type="date" aria-label="From" value="${f.from}" data-chg="rf" data-r="${R.id}" data-k="from"><span class="muted">${R.dateNote === 'From' ? 'To' : 'to'}</span><input type="date" aria-label="To" value="${f.to}" data-chg="rf" data-r="${R.id}" data-k="to">` : ''}
     ${fl.includes('zoho') ? sel('zoho', [...new Set(APP.db.jobs.filter(j => !j.archived && canType(j.type) && j.zohoSo).map(j => j.zohoSo))].sort().map(z => [z, z]), 'All Zoho SO #') : ''}${fl.includes('type') ? sel('type', JOB_TYPES.filter(canType), 'All job types') : ''}${fl.includes('cust') ? sel('cust', custOpts(f.cust), 'All customers') : ''}${fl.includes('ecl') ? sel('ecl', ecOpts(f.ecl), 'All end-clients') : ''}
-    ${fl.includes('etype') ? sel('etype', [['inhouse', 'In-house'], ['outsourced', 'Outsourced']], 'In-house + outsourced') : ''}${fl.includes('client') ? multiDD({ id: 'rc_' + R.id, sel: Array.isArray(f.client) ? f.client : (f.client ? [f.client] : []), opts: clientList().map(c => [c, c]), all: 'All clients', unit: 'clients', chg: 'rclient', act: 'rclientAll', data: { r: R.id } }) : ''}${fl.includes('sup') ? sel('sup', supOpts(f.sup), 'All suppliers') : ''}${fl.includes('emp') ? sel('emp', empOpts([f.emp]).map(([v, l]) => [v, l.split(' · ')[0]]), 'All employees') : ''}
+    ${fl.includes('etype') ? sel('etype', [['inhouse', 'In-house'], ['outsourced', 'Outsourced']], 'In-house + outsourced') : ''}${fl.includes('client') ? multiDD({ id: 'rc_' + R.id, sel: Array.isArray(f.client) ? f.client : (f.client ? [f.client] : []), opts: clientList().map(c => [c, c]), all: 'All clients', unit: 'clients', chg: 'rclient', act: 'rclientAll', data: { r: R.id } }) : ''}${fl.includes('sup') ? sel('sup', supOpts(f.sup), 'All suppliers') : ''}${fl.includes('emp') ? sel('emp', empOpts([f.emp]).map(([v, l]) => [v, l.split(' · ')[0]]), 'All employees') : ''}${fl.includes('emps') ? multiDD({ id: 're_' + R.id, sel: Array.isArray(f.emps) ? f.emps : [], opts: APP.db.employees.filter(e => !e.archived && (!f.etype || e.type === f.etype)).sort(by('name', 1)).map(e => [e.id, `${e.name}${e.type === 'outsourced' ? ' · ' + (nameOf('suppliers', e.supplierId) || 'outsourced') : clientOf(e) ? ' · ' + clientOf(e) : ''}${empLeaveNote(e)}`]), all: 'All employees', unit: 'employees', chg: 'remps', act: 'rempsAll', data: { r: R.id }, search: true }) : ''}
     ${fl.includes('status') ? statusMulti(R.id, f) : ''}${fl.includes('inv') ? sel('inv', R.id === 'receivables' ? ['Unpaid', 'Partially Paid', 'Paid'] : INVOICE_STATUSES, 'Any invoice status') : ''}
     <button class="btn ghost sm" data-act="repReset" data-r="${R.id}">Reset</button><span class="spacer" style="flex:1"></span><span class="small muted">${rows.length} rows · generated ${fmtDT(nowISO())}</span>
   </div>
@@ -4221,7 +4245,7 @@ function groupedReportTable(R, cols, tcols, rows, totals, s) {
   for (const r of rows) (G[r[gk] || 'Other'] ||= []).push(r);
   const names = Object.keys(G).sort((a, b) => { const ia = order.indexOf(a), ib = order.indexOf(b); return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || a.localeCompare(b); });
   const vis = tcols.filter(c => c.k !== gk); const visCols = cols.filter(c => c.k !== gk);
-  const PCT = { plannedGPPct: ['plannedGP', 'plannedPO'], actualGPPct: ['actualGP', 'actualPO'], gpPct: ['actualGP', 'actualPO'], plannedUtil: ['planned', 'capacity'], actualUtil: ['actual', 'capacity'], utilPct: ['totHours', 'planHours'] };
+  const PCT = { plannedGPPct: ['plannedGP', 'plannedPO'], actualGPPct: ['actualGP', 'actualPO'], gpPct: ['actualGP', 'actualPO'], plannedUtil: ['planned', 'capacity'], actualUtil: ['actual', 'capacity'], utilPct: ['totHours', 'planHours'], util: ['actual', 'capacity'] };
   const subtotal = list => visCols.map(c => { if (['money', 'num', 'int'].includes(c.t) && !/Pct|pct|Util/.test(c.k) && c.k !== 'completionPct') return r2(sum(list, r => num(r[c.k]))); if (c.t === 'pct' && PCT[c.k]) { const a = sum(list, r => num(r[PCT[c.k][0]])), b = sum(list, r => num(r[PCT[c.k][1]])); return b > 0 ? a / b * 100 : null; } return ''; });
   const open = VS['rg_' + R.id] ||= {}; const allOpen = names.every(n => open[n]);
   const isOpenFn = n => APP.printAll || !!open[n];
@@ -4238,13 +4262,15 @@ ACT.repGroupAll = el => { const R = REPORTS.find(x => x.id === el.dataset.r); co
 CHG.rf = el => { VS['rep_' + el.dataset.r][el.dataset.k] = el.value; VS['rv_' + el.dataset.r].page = 1; rerender(); };
 /* status filter: pick any number of statuses (empty = all) */
 /* generic checkbox dropdown: opts = [[value,label]], sel = array; chg/act handlers receive data-* attributes */
-function multiDD({ id, sel, opts, all = 'All', unit = 'selected', chg, act, data = {}, badge }) {
+function multiDD({ id, sel, opts, all = 'All', unit = 'selected', chg, act, data = {}, badge, search = false }) {
   const attrs = Object.entries(data).map(([k, v]) => `data-${k}="${esc(v)}"`).join(' ');
   const label = !sel.length || sel.length === opts.length ? all : sel.length === 1 ? (opts.find(o => o[0] === sel[0])?.[1] || sel[0]) : `${sel.length} ${unit}`;
-  return `<details class="dd" data-dd="${id}" ${VS.dd === id ? 'open' : ''}><summary class="btn sm" title="${esc(sel.join(', ') || all)}">${esc(label)}${ic('chevron-right', 'sm chev')}</summary>
-    <div class="dd-menu" role="group">${opts.map(([v, l]) => `<label class="check dd-item"><input type="checkbox" data-chg="${chg}" ${attrs} data-v="${esc(v)}" ${sel.includes(v) ? 'checked' : ''}> ${badge ? badge(v) : esc(l)}</label>`).join('')}
+  const q = ((VS.ddq ||= {})[id] || '').toLowerCase(); const shown = q ? opts.filter(([v, l]) => String(l).toLowerCase().includes(q) || sel.includes(v)) : opts;
+  return `<details class="dd" data-dd="${id}" ${VS.dd === id ? 'open' : ''}><summary class="btn sm" title="${esc(sel.map(v => opts.find(o => o[0] === v)?.[1] || v).join(', ') || all)}">${esc(label)}${ic('chevron-right', 'sm chev')}</summary>
+    <div class="dd-menu" role="group" ${search ? 'style="min-width:300px"' : ''}>${search ? `<input type="search" class="dd-search" placeholder="Search…" value="${esc(VS.ddq[id] || '')}" data-chg="ddq" data-id="${id}" data-focus-key="ddq_${id}" style="width:100%;margin:2px 0 6px">` : ''}<div style="max-height:260px;overflow:auto">${shown.map(([v, l]) => `<label class="check dd-item"><input type="checkbox" data-chg="${chg}" ${attrs} data-v="${esc(v)}" ${sel.includes(v) ? 'checked' : ''}> ${badge ? badge(v) : esc(l)}</label>`).join('') || '<div class="small faint" style="padding:6px 8px">No match</div>'}</div>
     <div class="dd-foot"><button type="button" class="btn ghost sm" data-act="${act}" ${attrs} data-v="1">Select all</button><button type="button" class="btn ghost sm" data-act="${act}" ${attrs} data-v="0">Clear</button></div></div></details>`;
 }
+CHG.ddq = el => { (VS.ddq ||= {})[el.dataset.id] = el.value; VS.dd = el.dataset.id; rerender(); };
 const toggleIn = (arr, v, on) => { const a = Array.isArray(arr) ? arr.slice() : (arr ? [arr] : []); const i = a.indexOf(v); if (on && i < 0) a.push(v); if (!on && i >= 0) a.splice(i, 1); return a; };
 function statusMulti(rid, f) {
   const sel = Array.isArray(f.status) ? f.status : (f.status ? [f.status] : []); const all = APP.db.settings.jobStatuses;
@@ -4253,11 +4279,13 @@ function statusMulti(rid, f) {
     <div class="dd-menu" role="group" aria-label="Statuses">${all.map(st => `<label class="check dd-item"><input type="checkbox" data-chg="rstat" data-r="${rid}" data-v="${esc(st)}" ${sel.includes(st) ? 'checked' : ''}> ${statusBadge(st)}</label>`).join('')}
     <div class="dd-foot"><button type="button" class="btn ghost sm" data-act="rstatAll" data-r="${rid}" data-v="1">Select all</button><button type="button" class="btn ghost sm" data-act="rstatAll" data-r="${rid}" data-v="0">Clear</button></div></div></details>`;
 }
+CHG.remps = el => { const f = VS['rep_' + el.dataset.r]; f.emps = toggleIn(f.emps, el.dataset.v, el.checked); VS['rv_' + el.dataset.r].page = 1; VS.dd = 're_' + el.dataset.r; rerender(); };
+ACT.rempsAll = el => { const f = VS['rep_' + el.dataset.r]; f.emps = el.dataset.v === '1' ? APP.db.employees.filter(e => !e.archived && (!f.etype || e.type === f.etype)).map(e => e.id) : []; VS['rv_' + el.dataset.r].page = 1; VS.dd = 're_' + el.dataset.r; rerender(); };
 CHG.rclient = el => { const f = VS['rep_' + el.dataset.r]; f.client = toggleIn(f.client, el.dataset.v, el.checked); VS['rv_' + el.dataset.r].page = 1; VS.dd = 'rc_' + el.dataset.r; rerender(); };
 ACT.rclientAll = el => { const f = VS['rep_' + el.dataset.r]; f.client = el.dataset.v === '1' ? clientList().slice() : []; VS['rv_' + el.dataset.r].page = 1; VS.dd = 'rc_' + el.dataset.r; rerender(); };
 CHG.rstat = el => { const f = VS['rep_' + el.dataset.r]; const cur = Array.isArray(f.status) ? f.status.slice() : (f.status ? [f.status] : []); const v = el.dataset.v; const i = cur.indexOf(v); if (el.checked && i < 0) cur.push(v); if (!el.checked && i >= 0) cur.splice(i, 1); f.status = cur; VS['rv_' + el.dataset.r].page = 1; VS.dd = 'rs_' + el.dataset.r; rerender(); };
 ACT.rstatAll = el => { const f = VS['rep_' + el.dataset.r]; f.status = el.dataset.v === '1' ? APP.db.settings.jobStatuses.slice() : []; VS['rv_' + el.dataset.r].page = 1; VS.dd = 'rs_' + el.dataset.r; rerender(); };
-ACT.repReset = el => { const R = REPORTS.find(x => x.id === el.dataset.r); VS['rep_' + R.id] = Object.assign({ from: '', to: '', type: '', cust: '', ecl: '', sup: '', emp: '', status: [], inv: '', etype: '', client: [], zoho: '', q: '' }, R.defaults ? R.defaults() : {}); VS.dd = ''; rerender(); };
+ACT.repReset = el => { const R = REPORTS.find(x => x.id === el.dataset.r); VS['rep_' + R.id] = Object.assign({ from: '', to: '', type: '', cust: '', ecl: '', sup: '', emp: '', status: [], inv: '', etype: '', client: [], emps: [], zoho: '', q: '' }, R.defaults ? R.defaults() : {}); VS.dd = ''; rerender(); };
 function repExport(id, fn) { const R = REPORTS.find(x => x.id === id); const { rows, cols, totals } = repData(R, VS['rep_' + id]); const s = VS['rv_' + id]; const tc = cols.map(c => ({ k: c.k, val: r => r[c.k] })); const sorted = s.sort ? sortRows(rows, tc, s.sort, s.dir) : rows; const data = sorted.map(r => cols.map(c => repRaw(c, r[c.k]))); if (totals) data.push(totals.map((v, i) => i === 0 ? 'Total' : repRaw(cols[i], v))); fn(R.id + '_' + todayISO(), cols.map(c => c.label + (c.t === 'money' ? ` (${APP.db.settings.currency})` : '')), data); }
 ACT.repCSV = el => repExport(el.dataset.r, exportCSV);
 ACT.repXLS = el => repExport(el.dataset.r, exportXLS);
