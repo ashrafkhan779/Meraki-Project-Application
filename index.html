@@ -1073,6 +1073,10 @@ const API = {
       else { vDate(d, 'dateFrom', 'Work date', true, e); vDate(d, 'dateTo', 'Work date to', false, e); vOrder(d, 'dateFrom', 'dateTo', 'From', 'To', e); }
       vNum(d, 'days', 'Days', { min: 0 }, e);
       if (d.days === 0) e.days = 'Days must be greater than 0';
+      if (t === 'actualManpower' && d.employeeId && d.dateFrom && !e.employeeId && !e.dateFrom && !e.dateTo) { // same employee, same job, overlapping dates → already added
+        const dup = API.mpOverlap(d.jobId, d.employeeId, d.dateFrom, d.dateTo || d.dateFrom, d.id);
+        if (dup) { const emp = get('employees', d.employeeId); const rng = dup.dateTo && dup.dateTo !== dup.dateFrom ? `${fmtDate(dup.dateFrom)} – ${fmtDate(dup.dateTo)}` : fmtDate(dup.dateFrom); const same = dup.dateFrom === d.dateFrom && (dup.dateTo || dup.dateFrom) === (d.dateTo || d.dateFrom);
+          invalid(`Already added: ${emp.name} already has an actual manpower line on this job for ${rng}${same ? '' : ', which overlaps the dates entered'}. Edit that line instead of adding it again.`, { dateFrom: `Already added for ${rng}` }); } }
       if (d.days == null && !e.days) d.days = (t === 'plannedManpower' ? autoDays(d.startDate, d.endDate) : autoDays(d.dateFrom, d.dateTo)) || 1;
     } else if (t === 'plannedMaterials' || t === 'actualMaterials') {
       vReq(d, 'description', 'Material description', e); vNum(d, 'qty', 'Quantity', { min: 0, req: true }, e); vNum(d, 'unitPrice', 'Unit price', { min: 0, req: true }, e);
@@ -1085,6 +1089,9 @@ const API = {
     } else if (t === 'jobAttachments') { vReq(d, 'name', 'File', e); }
     ['supplierId'].forEach(k => { if (d[k] && !get('suppliers', d[k])) e[k] = 'Unknown supplier'; if (d[k] === '') d[k] = null; });
     done(e); return d;
+  },
+  mpOverlap(jobId, employeeId, from, to, exceptId) { // first existing actual manpower line of this employee on this job whose dates overlap [from, to]
+    return APP.db.actualManpower.find(l => !l.archived && l.id !== exceptId && l.jobId === jobId && l.employeeId === employeeId && l.dateFrom && l.dateFrom <= to && (l.dateTo || l.dateFrom) >= from) || null;
   },
   saveLine(t, data, version, reason) {
     const perm = COST_PERM[t]; need(perm); const job = get('jobs', data.jobId); needJobAccess(job); needUnlocked(job, reason);
