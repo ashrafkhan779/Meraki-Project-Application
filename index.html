@@ -3936,8 +3936,8 @@ const REPORTS = [
   },
   {
     id: 'emphours', name: 'Employee hours · day by day', desc: 'For each employee, every working day in the period: capacity hours, actual hours booked on jobs (with job numbers), rostered hours and utilisation. Capacity counts only working days inside the employment dates, net of leave. Default period: current month to date.', filters: ['date', 'etype', 'client', 'emps'], dateNote: 'From',
-    group: { key: 'employee', unit: ['day', 'days'] },
-    cols: [['employee', 'Employee'], ['date', 'Date', 'date'], ['day', 'Day'], ['capacity', 'Capacity h', 'num'], ['actual', 'Actual h', 'num'], ['jobs', 'Jobs (hours)'], ['rostered', 'Rostered h', 'num'], ['util', 'Utilisation %', 'pct'], ['note', 'Note']],
+    group: { key: 'category', sub: 'employee', order: ['Management', 'Engineer', 'Worker', 'Uncategorised'], unit: ['day', 'days'], subUnit: ['person', 'people'] },
+    cols: [['category', 'Category'], ['employee', 'Employee'], ['date', 'Date', 'date'], ['day', 'Day'], ['capacity', 'Capacity h', 'num'], ['actual', 'Actual h', 'num'], ['jobs', 'Jobs (hours)'], ['rostered', 'Rostered h', 'num'], ['util', 'Utilisation %', 'pct'], ['note', 'Note']],
     rows: f => {
       const from = f.from || todayISO().slice(0, 8) + '01', to = f.to || todayISO(); const hpd = APP.db.settings.hoursPerDay || 8; const sel = Array.isArray(f.emps) ? f.emps : [];
       const emps = APP.db.employees.filter(e => empInWindow(e, from, to) && (!sel.length || sel.includes(e.id)) && (!f.etype || e.type === f.etype) && (!f.client || !f.client.length || f.client.includes(clientOf(e)))).sort(by('name', 1));
@@ -3953,7 +3953,7 @@ const REPORTS = [
           const cap = emp && wd && !lv ? (e.type === 'outsourced' ? (act > 0 || ros > 0 ? ehpd * capacityOf(e) / 100 : 0) : ehpd * capacityOf(e) / 100) : 0;
           if (!cap && !act && !ros) continue;
           const note = !emp ? (empFrom(e) && d < empFrom(e) ? 'before joining' : 'after leaving') : lv ? `on leave (${lv.type || 'leave'})` : !wd ? 'non-working day' : act > cap + 0.01 ? 'over capacity' : act === 0 ? 'no hours booked' : '';
-          out.push({ _id: e.id, employee: e.name + empLeaveNote(e), date: d, day: new Date(d + 'T00:00:00').toLocaleDateString('en-GB', { weekday: 'short' }), capacity: cap, actual: act, jobs: Object.entries(jobs).sort((a, b) => b[1] - a[1]).map(([k, h]) => `${k} (${fmtN(h, 1)} h)`).join(', '), rostered: ros, util: cap ? act / cap * 100 : null, note });
+          out.push({ _id: e.id, category: ['Management', 'Engineer', 'Worker'].includes(e.category) ? e.category : 'Uncategorised', employee: e.name + empLeaveNote(e), date: d, day: new Date(d + 'T00:00:00').toLocaleDateString('en-GB', { weekday: 'short' }), capacity: cap, actual: act, jobs: Object.entries(jobs).sort((a, b) => b[1] - a[1]).map(([k, h]) => `${k} (${fmtN(h, 1)} h)`).join(', '), rostered: ros, util: cap ? act / cap * 100 : null, note });
         } }
       return out;
     }, total: true,
@@ -4244,21 +4244,30 @@ function groupedReportTable(R, cols, tcols, rows, totals, s) {
   const gk = R.group.key; const order = R.group.order || []; const G = {};
   for (const r of rows) (G[r[gk] || 'Other'] ||= []).push(r);
   const names = Object.keys(G).sort((a, b) => { const ia = order.indexOf(a), ib = order.indexOf(b); return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || a.localeCompare(b); });
-  const vis = tcols.filter(c => c.k !== gk); const visCols = cols.filter(c => c.k !== gk);
+  const sk = R.group.sub || null; const vis = tcols.filter(c => c.k !== gk && c.k !== sk); const visCols = cols.filter(c => c.k !== gk && c.k !== sk);
   const PCT = { plannedGPPct: ['plannedGP', 'plannedPO'], actualGPPct: ['actualGP', 'actualPO'], gpPct: ['actualGP', 'actualPO'], plannedUtil: ['planned', 'capacity'], actualUtil: ['actual', 'capacity'], utilPct: ['totHours', 'planHours'], util: ['actual', 'capacity'] };
   const subtotal = list => visCols.map(c => { if (['money', 'num', 'int'].includes(c.t) && !/Pct|pct|Util/.test(c.k) && c.k !== 'completionPct') return r2(sum(list, r => num(r[c.k]))); if (c.t === 'pct' && PCT[c.k]) { const a = sum(list, r => num(r[PCT[c.k][0]])), b = sum(list, r => num(r[PCT[c.k][1]])); return b > 0 ? a / b * 100 : null; } return ''; });
-  const open = VS['rg_' + R.id] ||= {}; const allOpen = names.every(n => open[n]);
+  const open = VS['rg_' + R.id] ||= {}; const allOpen = names.every(n => open[n]) && (!R.group.sub || rows.every(r => open[(r[gk] || 'Other') + '|' + (r[R.group.sub] || 'Other')]));
   const isOpenFn = n => APP.printAll || !!open[n];
-  const head = `<tr>${vis.map((c, i) => { const srt = s.sort === c.k; const lab = `<button data-act="sort" data-view="rv_${R.id}" data-key="${c.k}">${esc(c.label)}${srt ? ic(s.dir === 'asc' ? 'sort-asc' : 'sort-desc', 'sm') : ''}</button>`; return `<th class="${c.r ? 'r' : ''}" scope="col">${i === 0 ? `${esc(R.group.label || cols.find(x => x.k === gk)?.label || 'Group')} / ${lab}` : lab}</th>`; }).join('')}</tr>`;
+  const head = `<tr>${vis.map((c, i) => { const srt = s.sort === c.k; const lab = `<button data-act="sort" data-view="rv_${R.id}" data-key="${c.k}">${esc(c.label)}${srt ? ic(s.dir === 'asc' ? 'sort-asc' : 'sort-desc', 'sm') : ''}</button>`; return `<th class="${c.r ? 'r' : ''}" scope="col">${i === 0 ? `${esc(R.group.label || cols.find(x => x.k === gk)?.label || 'Group')} / ${sk ? esc(cols.find(x => x.k === sk)?.label || sk).toLowerCase() + ' / ' : ''}${lab}` : lab}</th>`; }).join('')}</tr>`;
+  const cells = (st, strong) => st.slice(1).map((v, i) => `<td class="${vis[i + 1].r ? 'r' : ''}">${strong ? '<b>' : ''}${v === '' || v == null ? (v == null && visCols[i + 1].t === 'pct' ? 'N/A' : '') : repFmt(visCols[i + 1], v)}${strong ? '</b>' : ''}</td>`).join('');
+  const chev = isOpen => `<span class="chev-wrap" style="display:inline-flex;transition:transform var(--t);${isOpen ? 'transform:rotate(90deg)' : ''}">${ic('chevron-right', 'sm')}</span>`;
+  const unitTxt = (n, u) => `${n} ${u ? (n === 1 ? u[0] : u[1]) : (n === 1 ? 'row' : 'rows')}`;
+  const dataRows = (list, depth) => list.map(r => `<tr class="tt-sub">${vis.map((c, i) => `<td class="${c.r ? 'r' : ''}" ${i === 0 ? `style="padding-left:${12 + depth * 22}px"` : ''}>${c.fmt(r)}</td>`).join('')}</tr>`).join('');
   const body = names.map(n => { const list = G[n]; const st = subtotal(list); const isOpen = isOpenFn(n);
-    return `<tr class="click tt-row tt-cat" data-act="repGroup" data-r="${R.id}" data-g="${esc(n)}" aria-expanded="${isOpen}" tabindex="0"><td><span style="display:inline-flex;align-items:center;gap:6px"><span class="chev-wrap" style="display:inline-flex;transition:transform var(--t);${isOpen ? 'transform:rotate(90deg)' : ''}">${ic('chevron-right', 'sm')}</span><span><b>${esc(n)}</b><div class="small faint">${list.length} ${R.group.unit ? (list.length === 1 ? R.group.unit[0] : R.group.unit[1]) : (list.length === 1 ? 'row' : 'rows')}</div></span></span></td>${st.slice(1).map((v, i) => `<td class="${vis[i + 1].r ? 'r' : ''}"><b>${v === '' || v == null ? (v == null && visCols[i + 1].t === 'pct' ? 'N/A' : '') : repFmt(visCols[i + 1], v)}</b></td>`).join('')}</tr>`
-      + (isOpen ? list.map(r => `<tr class="tt-sub">${vis.map((c, i) => `<td class="${c.r ? 'r' : ''}" ${i === 0 ? 'style="padding-left:34px"' : ''}>${c.fmt(r)}</td>`).join('')}</tr>`).join('') : ''); }).join('');
+    let inner = '';
+    if (isOpen && sk) { const S2 = {}; for (const r of list) (S2[r[sk] || 'Other'] ||= []).push(r); const subNames = Object.keys(S2).sort((a, b) => a.localeCompare(b));
+      inner = subNames.map(sn => { const key = n + '|' + sn; const sl = S2[sn]; const so = APP.printAll || !!open[key];
+        return `<tr class="click tt-row tt-title" data-act="repGroup" data-r="${R.id}" data-g="${esc(key)}" aria-expanded="${so}" tabindex="0"><td style="padding-left:30px"><span style="display:inline-flex;align-items:center;gap:6px">${chev(so)}<span><b style="font-weight:600">${esc(sn)}</b><div class="small faint">${unitTxt(sl.length, R.group.unit)}</div></span></span></td>${cells(subtotal(sl), false)}</tr>` + (so ? dataRows(sl, 2) : ''); }).join('');
+      inner = `<tr class="tt-cat" style="display:none"></tr>` + inner; }
+    else if (isOpen) inner = dataRows(list, 1);
+    return `<tr class="click tt-row tt-cat" data-act="repGroup" data-r="${R.id}" data-g="${esc(n)}" aria-expanded="${isOpen}" tabindex="0"><td><span style="display:inline-flex;align-items:center;gap:6px">${chev(isOpen)}<span><b>${esc(n)}</b><div class="small faint">${sk ? unitTxt(new Set(list.map(r => r[sk])).size, R.group.subUnit) + ' · ' : ''}${unitTxt(list.length, R.group.unit)}</div></span></span></td>${cells(st, true)}</tr>` + inner; }).join('');
   const foot = totals ? `<tfoot><tr style="font-weight:700">${visCols.map((c, i) => { const ti = cols.findIndex(x => x.k === c.k); const v = totals[ti]; return `<td class="${vis[i].r ? 'r' : ''}">${i === 0 ? 'Total · all ' + names.length + ' ' + (names.length === 1 ? 'group' : 'groups') : v === '' || v == null ? (v == null && c.t === 'pct' ? 'N/A' : '') : repFmt(c, v)}</td>`; }).join('')}</tr></tfoot>` : '';
   return `<div class="card-h" style="border-bottom:1px solid var(--rule)"><span class="small muted">Grouped by ${esc((cols.find(x => x.k === gk)?.label || gk).toLowerCase())} · click a group to expand</span><button class="btn ghost sm" data-act="repGroupAll" data-r="${R.id}" data-v="${allOpen ? '0' : '1'}">${allOpen ? 'Collapse all' : 'Expand all'}</button></div>
     <div class="tbl-wrap"><table class="dt"><caption class="sr">${esc(R.name)}</caption><thead>${head}</thead><tbody>${body}</tbody>${foot}</table></div>`;
 }
 ACT.repGroup = el => { const o = VS['rg_' + el.dataset.r] ||= {}; o[el.dataset.g] = !o[el.dataset.g]; rerender(); };
-ACT.repGroupAll = el => { const R = REPORTS.find(x => x.id === el.dataset.r); const rows = R.rows(VS['rep_' + R.id] || {}); const names = [...new Set(rows.map(r => r[R.group.key] || 'Other'))]; VS['rg_' + R.id] = el.dataset.v === '1' ? Object.fromEntries(names.map(n => [n, true])) : {}; rerender(); };
+ACT.repGroupAll = el => { const R = REPORTS.find(x => x.id === el.dataset.r); const rows = R.rows(VS['rep_' + R.id] || {}); const names = [...new Set(rows.map(r => r[R.group.key] || 'Other'))]; const subs = R.group.sub ? [...new Set(rows.map(r => (r[R.group.key] || 'Other') + '|' + (r[R.group.sub] || 'Other')))] : []; VS['rg_' + R.id] = el.dataset.v === '1' ? Object.fromEntries([...names, ...subs].map(n => [n, true])) : {}; rerender(); };
 CHG.rf = el => { VS['rep_' + el.dataset.r][el.dataset.k] = el.value; VS['rv_' + el.dataset.r].page = 1; rerender(); };
 /* status filter: pick any number of statuses (empty = all) */
 /* generic checkbox dropdown: opts = [[value,label]], sel = array; chg/act handlers receive data-* attributes */
